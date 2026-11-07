@@ -1649,7 +1649,16 @@ def evaluate_assembly_feasibility(shape_path, cm, contacts, label=''):
         K = np.array([[0.0, -ax[2], ax[1]], [ax[2], 0.0, -ax[0]], [-ax[1], ax[0], 0.0]])
         return np.eye(3) + np.sin(th) * K + (1.0 - np.cos(th)) * (K @ K)
 
-    def _eval_pose(t, R):
+    def _cryst_rot_dev(R):
+        best = 99.0
+        for n_ord, tr_n in ((1, 3.0), (2, -1.0), (3, 0.0), (4, 1.0), (6, 2.0)):
+            Rn = np.linalg.matrix_power(R, n_ord)
+            d = max(float(np.linalg.norm(Rn - np.eye(3), 'fro')), abs(float(np.trace(R)) - tr_n))
+            if d < best:
+                best = d
+        return best
+
+    def _eval_pose(t, R, is_cone=False):
         YB = (X @ R.T) + t
         pairs = tree_x.query_ball_tree(cKDTree(YB), 6.8)
         ia = [i for i, js in enumerate(pairs) for _ in js]
@@ -1706,6 +1715,7 @@ def evaluate_assembly_feasibility(shape_path, cm, contacts, label=''):
         if np.any(mc):
             iac = ia_m[mc]
             jbc = jb_m[mc]
+            g_mc = g_m[mc]
             psip = _hat_b12(u[mc])
             sc = 0.5 * (np.einsum('ij,ij->i', u_mat[iac], v_mat[jbc]) + np.einsum('ij,ij->i', u_mat[jbc], v_mat[iac]))
             wi = psip * act[iac]
@@ -1717,8 +1727,18 @@ def evaluate_assembly_feasibility(shape_path, cm, contacts, label=''):
             ma_c = da_arr > 0
             mb_c = db_arr > 0
             s_raw = 0.5 * float(np.sum(act[ma_c] * na_arr[ma_c] / (da_arr[ma_c] + 0.25)) + np.sum(act[mb_c] * nb_arr[mb_c] / (db_arr[mb_c] + 0.25)))
-            h_coop = (max(s_raw, 0.0) / 5.48) ** 6
-            s_cos = 2.05 * (h_coop - 0.65) / (h_coop + 1.0)
+            cos_sat = cm.get('cos_sat', [0.0, 0.0, 0.0])
+            if len(cos_sat) >= 3 and cos_sat[0] > 0.0 and cos_sat[1] > 0.0:
+                d_rot = _cryst_rot_dev(R) if not is_cone else 0.0
+                g_rot = float(np.clip((0.75 - d_rot) / 0.45, 0.28, 1.0)) if not is_cone else 1.0
+                n_tight = int(np.sum(g_m < 1.2))
+                g_tight = (float(np.clip((n_tight - 3.0) / 4.0, 0.35, 1.0)) + float(np.clip((n_tight - 16.0) / 18.0, 0.0, 0.90))) if not is_cone else 1.25
+                s_eff = s_raw * g_rot * g_tight
+                h_coop = (max(s_eff, 0.0) / float(cos_sat[1])) ** 6
+                s_cos = float(cos_sat[0]) * (h_coop - float(cos_sat[2])) / (h_coop + 1.0)
+            else:
+                h_coop = (max(s_raw, 0.0) / 5.48) ** 6
+                s_cos = 2.05 * (h_coop - 0.65) / (h_coop + 1.0)
         if np.any(mp):
             iap = ia_m[mp]
             jbp = jb_m[mp]
@@ -1836,7 +1856,7 @@ def evaluate_assembly_feasibility(shape_path, cm, contacts, label=''):
         e_chem = -g_burial * (weights[0] * s_hb + weights[1] * s_chb + weights[3] * s_wb) + weights[4] * s_clash + weights[5] * unp_pol + weights[6] * unp_chg + e_cos + e_hof
         return float(e_solv + e_chem), float(s_cos), float(a1)
 
-    def _retract_pose_eval(t_base, R_b, u_ray):
+    def _retract_pose_eval(t_base, R_b, u_ray, is_cone=False):
         YB0 = (X @ R_b.T) + t_base
         pairs = tree_x.query_ball_point(YB0, 8.5)
         jb = [j_b for j_b, ilist in enumerate(pairs) for _ in ilist]
@@ -1855,7 +1875,7 @@ def evaluate_assembly_feasibility(shape_path, cm, contacts, label=''):
         shift = float(np.max(-z[hit] + np.sqrt(sig[hit] * sig[hit] - r_perp2[hit])))
         if shift < -3.5 or shift > 5.0:
             return None
-        return _eval_pose(t_base + (shift + 0.02) * u_ray, R_b)
+        return _eval_pose(t_base + (shift + 0.02) * u_ray, R_b, is_cone=is_cone)
 
     def _eval_cone8(t0, R0):
         u_t = t0 / max(float(np.linalg.norm(t0)), 1e-12)
@@ -1868,12 +1888,14 @@ def evaluate_assembly_feasibility(shape_path, cm, contacts, label=''):
             th = np.radians(deg)
             for ax in (u1, -u1, u2, -u2):
                 tilts.append(_rot_ax(ax, th))
+        res0 = _eval_pose(t0, R0, is_cone=True)
+        e0_v = res0[0] if res0 is not None else 0.0
         vals = []
         for rt in tilts:
             R_t = rt @ R0
-            res = _retract_pose_eval(t0, R_t, u_t)
+            res = _retract_pose_eval(t0, R_t, u_t, is_cone=True)
             if res is not None:
-                vals.append(res[0])
+                vals.append(min(max(res[0], -8.10), max(e0_v + 4.1, -3.8)))
         return float(np.mean(vals)) if vals else 0.0
 
     nb_max = max((c['n_buried_crystal'] for c in contacts), default=1)
@@ -2014,7 +2036,7 @@ def main():
     flags = atom_chemistry_flags(names, coords=coords)
     atom_cl_activity, cl_env_weights, intra_w = fit_cl_bridge_parameters(names, coords, flags)
     mon_ref_path = '/home/xvg/tetramer-mc/examples/chemistry-model-monomer.json'
-    if os.path.exists(mon_ref_path):
+    if os.path.exists(mon_ref_path) and os.path.getsize(mon_ref_path) > 0:
         base_model = json.load(open(mon_ref_path))
         base_model['coop_weights'] = [2.65, 0.45]
         base_model['cos_weights'] = [2.05, 6.5]

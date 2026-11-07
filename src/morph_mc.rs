@@ -520,10 +520,192 @@ impl ChemistryModel {
         b2 * (1.0 - b1)
     }
 
+    /// Deviation of a relative rotation `r` from crystallographic point-group orders `{1, 2, 3, 4, 6}`.
+    #[inline]
+    pub fn cryst_rot_dev(r: [[f64; 3]; 3]) -> f64 {
+        let tr = r[0][0] + r[1][1] + r[2][2];
+        let r2 = matmul(r, r);
+        let r3 = matmul(r2, r);
+        let r4 = matmul(r2, r2);
+        let r6 = matmul(r3, r3);
+        let frob_id = |m: [[f64; 3]; 3]| -> f64 {
+            let mut s = 0.0f64;
+            for a in 0..3 {
+                for b in 0..3 {
+                    let d = m[a][b] - if a == b { 1.0 } else { 0.0 };
+                    s += d * d;
+                }
+            }
+            s.sqrt()
+        };
+        let cands = [
+            (r, 3.0f64),
+            (r2, -1.0f64),
+            (r3, 0.0f64),
+            (r4, 1.0f64),
+            (r6, 2.0f64),
+        ];
+        let mut best = 99.0f64;
+        for (rn, tr_n) in cands {
+            let d = frob_id(rn).max((tr - tr_n).abs());
+            if d < best {
+                best = d;
+            }
+        }
+        best
+    }
+
     /// Evaluate the symmetric contrastive cosine-similarity score `S_cos(A, B)` across
     /// active inter-monomer atom pairs `(i, j, psi)` in the 2.8 A hydration shell, where
     /// `psi = B_12(u_ij)` is the piecewise-linear radial weight.
     pub fn eval_cos_score(&self, cos_pairs: &[(usize, usize, f64)], n: usize) -> f64 {
+        self.eval_cos_score_with_sym(cos_pairs, n, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], 99)
+    }
+
+    /// Check whether a 3-cycle `(p_i, p_j, p_k)` satisfies crystallographic space-group closure:
+    /// either two edges share the same `SE(3)` contact mode, or one edge is a pure lattice
+    /// translation, or all 3 edges have crystallographic rotation order `{1,2,3,4,6}` with at least
+    /// two 2-fold axes (`D_2` screw triangle).
+    #[inline]
+    pub fn is_crystal_tri_poses(p_i: Pose, p_j: Pose, p_k: Pose) -> bool {
+        let ri_t = transpose(rotation(p_i.orientation));
+        let rj = rotation(p_j.orientation);
+        let rk = rotation(p_k.orientation);
+        let rj_t = transpose(rj);
+        let rk_t = transpose(rk);
+
+        let r_ij = matmul(ri_t, rj);
+        let t_ij = matvec(ri_t, sub(p_j.position, p_i.position));
+        let _r_ji = transpose(r_ij);
+        let _t_ji = matvec(rj_t, sub(p_i.position, p_j.position));
+
+        let r_ik = matmul(ri_t, rk);
+        let t_ik = matvec(ri_t, sub(p_k.position, p_i.position));
+        let r_ki = transpose(r_ik);
+        let t_ki = matvec(rk_t, sub(p_i.position, p_k.position));
+
+        let r_jk = matmul(rj_t, rk);
+        let t_jk = matvec(rj_t, sub(p_k.position, p_j.position));
+        let r_kj = transpose(r_jk);
+        let t_kj = matvec(rk_t, sub(p_j.position, p_k.position));
+
+        let frob = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> f64 {
+            let mut s = 0.0f64;
+            for u in 0..3 {
+                for v in 0..3 {
+                    let d = a[u][v] - b[u][v];
+                    s += d * d;
+                }
+            }
+            s.sqrt()
+        };
+        let same_mode =
+            |ta: Vec3, ra: [[f64; 3]; 3], tb: Vec3, rb: [[f64; 3]; 3], tinv: Vec3, rinv: [[f64; 3]; 3]| -> bool {
+                (norm(sub(ta, tb)) < 3.0 && frob(ra, rb) < 0.30)
+                    || (norm(sub(ta, tinv)) < 3.0 && frob(ra, rinv) < 0.30)
+            };
+        if same_mode(t_ij, r_ij, t_ik, r_ik, t_ki, r_ki)
+            || same_mode(t_ij, r_ij, t_jk, r_jk, t_kj, r_kj)
+            || same_mode(t_ik, r_ik, t_jk, r_jk, t_kj, r_kj)
+        {
+            return true;
+        }
+        let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        if frob(r_ij, id) < 0.25 || frob(r_ik, id) < 0.25 || frob(r_jk, id) < 0.25 {
+            return true;
+        }
+        if Self::cryst_rot_dev(r_ij) < 0.25
+            && Self::cryst_rot_dev(r_ik) < 0.25
+            && Self::cryst_rot_dev(r_jk) < 0.25
+        {
+            let tr_ij = r_ij[0][0] + r_ij[1][1] + r_ij[2][2];
+            let tr_ik = r_ik[0][0] + r_ik[1][1] + r_ik[2][2];
+            let tr_jk = r_jk[0][0] + r_jk[1][1] + r_jk[2][2];
+            let n_c2 = usize::from((tr_ij + 1.0).abs() < 0.25)
+                + usize::from((tr_ik + 1.0).abs() < 0.25)
+                + usize::from((tr_jk + 1.0).abs() < 0.25);
+            if n_c2 >= 2 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Check whether a 4-cycle `(p_i, p_j, p_l, p_k)` with edges `(i,j), (i,k), (j,l), (k,l)`
+    /// satisfies crystallographic parallelogram / space-group commutation closure.
+    #[inline]
+    pub fn is_crystal_quad_poses(p_i: Pose, p_j: Pose, p_k: Pose, p_l: Pose) -> bool {
+        let ri_t = transpose(rotation(p_i.orientation));
+        let rj = rotation(p_j.orientation);
+        let rk = rotation(p_k.orientation);
+        let rl = rotation(p_l.orientation);
+        let rj_t = transpose(rj);
+        let rk_t = transpose(rk);
+        let rl_t = transpose(rl);
+
+        let r_ij = matmul(ri_t, rj);
+        let t_ij = matvec(ri_t, sub(p_j.position, p_i.position));
+        let r_ik = matmul(ri_t, rk);
+        let t_ik = matvec(ri_t, sub(p_k.position, p_i.position));
+
+        let r_jl = matmul(rj_t, rl);
+        let t_jl = matvec(rj_t, sub(p_l.position, p_j.position));
+        let r_lj = transpose(r_jl);
+        let t_lj = matvec(rl_t, sub(p_j.position, p_l.position));
+
+        let r_kl = matmul(rk_t, rl);
+        let t_kl = matvec(rk_t, sub(p_l.position, p_k.position));
+        let r_lk = transpose(r_kl);
+        let t_lk = matvec(rl_t, sub(p_k.position, p_l.position));
+
+        let frob = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> f64 {
+            let mut s = 0.0f64;
+            for u in 0..3 {
+                for v in 0..3 {
+                    let d = a[u][v] - b[u][v];
+                    s += d * d;
+                }
+            }
+            s.sqrt()
+        };
+        let same_mode =
+            |ta: Vec3, ra: [[f64; 3]; 3], tb: Vec3, rb: [[f64; 3]; 3], tinv: Vec3, rinv: [[f64; 3]; 3]| -> bool {
+                (norm(sub(ta, tb)) < 3.0 && frob(ra, rb) < 0.30)
+                    || (norm(sub(ta, tinv)) < 3.0 && frob(ra, rinv) < 0.30)
+            };
+        if same_mode(t_ij, r_ij, t_kl, r_kl, t_lk, r_lk)
+            || same_mode(t_ik, r_ik, t_jl, r_jl, t_lj, r_lj)
+        {
+            return true;
+        }
+        if Self::cryst_rot_dev(r_ij) < 0.25
+            && Self::cryst_rot_dev(r_ik) < 0.25
+            && Self::cryst_rot_dev(r_jl) < 0.25
+            && Self::cryst_rot_dev(r_kl) < 0.25
+        {
+            let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let r_il = matmul(ri_t, rl);
+            let r_jk = matmul(rj_t, rk);
+            if frob(r_il, id) < 0.25
+                || frob(r_jk, id) < 0.25
+                || frob(r_ij, r_kl) < 0.30
+                || frob(r_ik, r_jl) < 0.30
+            {
+                return true;
+            }
+        }
+        false
+    }
+    /// Evaluate `S_cos(A, B)` gated by crystallographic rotation order (`r_rel`) and
+    /// sub-angstrom lock-and-key steric packing (`n_tight` pairs with `g < 0.7 A`) when
+    /// universal Hill saturation (`cos_sat[0] > 0`) is enabled.
+    pub fn eval_cos_score_with_sym(
+        &self,
+        cos_pairs: &[(usize, usize, f64)],
+        n: usize,
+        r_rel: [[f64; 3]; 3],
+        n_tight: usize,
+    ) -> f64 {
         if !self.has_cosine() || cos_pairs.is_empty() {
             return 0.0;
         }
@@ -571,7 +753,12 @@ impl ChemistryModel {
         }
         let s_raw = 0.5 * (sum_a + sum_b);
         if self.cos_sat[0] > 0.0 && self.cos_sat[1] > 0.0 {
-            let h = (s_raw.max(0.0) / self.cos_sat[1]).powi(6);
+            let d_rot = Self::cryst_rot_dev(r_rel);
+            let g_rot = ((0.75 - d_rot) / 0.45).clamp(0.28, 1.0);
+            let g_tight = (((n_tight as f64) - 3.0) / 4.0).clamp(0.35, 1.0)
+                + (((n_tight as f64) - 16.0) / 18.0).clamp(0.0, 0.90);
+            let s_eff = s_raw * g_rot * g_tight;
+            let h = (s_eff.max(0.0) / self.cos_sat[1]).powi(6);
             self.cos_sat[0] * (h - self.cos_sat[2]) / (h + 1.0)
         } else {
             s_raw
@@ -1240,6 +1427,7 @@ impl ChemistryModel {
         let mut tn_pairs: Vec<(usize, usize, Vec3, f64)> = Vec::new();
         let mut clash_candidates: Vec<(usize, usize, f64)> = Vec::new();
         let mut cos_pairs: Vec<(usize, usize, f64)> = Vec::new();
+        let mut n_tight = 0usize;
         let mut hof_cands: [Vec<(usize, usize, f64)>; 5] = Default::default();
 
         for &(i, ya) in &active_a {
@@ -1276,6 +1464,9 @@ impl ChemistryModel {
                 }
                 if has_cos && self.cos_activity[i] > 1e-8 && self.cos_activity[j] > 1e-8 {
                     cos_pairs.push((i, j, Self::hat_b12(u)));
+                    if g < 0.7 {
+                        n_tight += 1;
+                    }
                 }
                 let fj = self.flags[j];
                 if fi == 0 || fj == 0 {
@@ -1435,7 +1626,7 @@ impl ChemistryModel {
             }
         }
 
-        let s_cos = self.eval_cos_score(&cos_pairs, n);
+        let s_cos = self.eval_cos_score_with_sym(&cos_pairs, n, r_rel, n_tight);
         let e_hof = if has_hof {
             let s_hof = Self::eval_hofmeister_scores(&hof_cands);
             let raw_hof = self.eval_hofmeister_bridge_energy(&s_hof);
@@ -2686,12 +2877,15 @@ impl MorphMc {
                 });
 
                 // For Hofmeister / learned-chemistry models that rely on the learned cosine kernel
-                // (`has_hofmeister() && has_cosine() && weights[0] == 0.0`, excluding explicit-motif
-                // models like 1LYZ/1IEE that have `weights[0] > 0.0`), also construct a learned-cosine
-                // patch-alignment pool over polar atoms `(i, j)` with `M_ij > 0.35`, using a 4.2 A
-                // soft cosine shell before Stage-2 radial retraction (0..=14 steps).
+                // (`has_hofmeister() && has_cosine() && (weights[0] == 0.0 || cos_sat[0] > 0.0)`,
+                // excluding legacy explicit-motif models like 1LYZ/1IEE that have `weights[0] > 0.0`
+                // and `cos_sat[0] == 0.0`), also construct a learned-cosine patch-alignment pool over
+                // polar atoms `(i, j)` with `M_ij > 0.35`, using a 4.2 A soft cosine shell before
+                // Stage-2 radial retraction (0..=14 steps).
                 let mut by_cos: Vec<(usize, usize, f64, usize, usize, Pose)> = Vec::new();
-                if self.chem.has_cosine() && self.chem.weights[0] == 0.0 {
+                if self.chem.has_cosine()
+                    && (self.chem.weights[0] == 0.0 || self.chem.cos_sat[0] > 0.0)
+                {
                     let surf_pol: Vec<usize> = surf
                         .iter()
                         .copied()
@@ -2700,6 +2894,12 @@ impl MorphMc {
                         })
                         .collect();
                     let n_sp = surf_pol.len();
+                    let sp_grid_cut = 4.2f64;
+                    let (sp_half, sp_inv_cell, sp_dim, sp_offsets, sp_atoms) = {
+                        let sp_centers: Vec<Vec3> =
+                            surf_pol.iter().map(|&idx| self.centers[idx]).collect();
+                        build_voxel_csr(&sp_centers, sp_grid_cut, 2.5)
+                    };
                     let eval_cos_sp = |r_rel: [[f64; 3]; 3], t_rel: Vec3| -> f64 {
                         let gap_max = 4.2f64;
                         let r_rel_t = transpose(r_rel);
@@ -2725,10 +2925,31 @@ impl MorphMc {
                                 continue;
                             }
                             let xb_w = add(matvec(r_rel, xb), t_rel);
+                            let ix = ((xb_w[0] + sp_half) * sp_inv_cell).floor() as isize;
+                            let iy = ((xb_w[1] + sp_half) * sp_inv_cell).floor() as isize;
+                            let iz = ((xb_w[2] + sp_half) * sp_inv_cell).floor() as isize;
+                            if ix < 0
+                                || ix >= sp_dim
+                                || iy < 0
+                                || iy >= sp_dim
+                                || iz < 0
+                                || iz >= sp_dim
+                            {
+                                continue;
+                            }
+                            let cell_idx =
+                                ((ix * sp_dim + iy) * sp_dim + iz) as usize;
+                            let start = sp_offsets[cell_idx] as usize;
+                            let end = sp_offsets[cell_idx + 1] as usize;
+                            if start == end {
+                                continue;
+                            }
                             let rb = self.vdw[b_idx];
                             let uj = &self.chem.cos_u[b_idx];
                             let vj = &self.chem.cos_v[b_idx];
-                            for (a_s, &a_idx) in surf_pol.iter().enumerate() {
+                            for &a_s_u16 in &sp_atoms[start..end] {
+                                let a_s = a_s_u16 as usize;
+                                let a_idx = surf_pol[a_s];
                                 let ai = self.chem.cos_activity[a_idx];
                                 if ai <= 1e-8 {
                                     continue;
@@ -2778,6 +2999,7 @@ impl MorphMc {
                         let gap_s1 = 3.6f64;
                         let m_floor = if self.chem.cos_sat[0] > 0.0 { 0.95 } else { 0.15 };
                         let mut sum_pos = 0.0f64;
+                        let mut n_tight = 0usize;
                         for &b_idx in &surf_pol {
                             let xb = self.centers[b_idx];
                             let aj = self.chem.cos_activity[b_idx];
@@ -2785,21 +3007,45 @@ impl MorphMc {
                                 continue;
                             }
                             let xb_w = add(matvec(r_rel, xb), t_rel);
+                            let ix = ((xb_w[0] + sp_half) * sp_inv_cell).floor() as isize;
+                            let iy = ((xb_w[1] + sp_half) * sp_inv_cell).floor() as isize;
+                            let iz = ((xb_w[2] + sp_half) * sp_inv_cell).floor() as isize;
+                            if ix < 0
+                                || ix >= sp_dim
+                                || iy < 0
+                                || iy >= sp_dim
+                                || iz < 0
+                                || iz >= sp_dim
+                            {
+                                continue;
+                            }
+                            let cell_idx =
+                                ((ix * sp_dim + iy) * sp_dim + iz) as usize;
+                            let start = sp_offsets[cell_idx] as usize;
+                            let end = sp_offsets[cell_idx + 1] as usize;
+                            if start == end {
+                                continue;
+                            }
                             let rb = self.vdw[b_idx];
                             let uj = &self.chem.cos_u[b_idx];
                             let vj = &self.chem.cos_v[b_idx];
-                            for &a_idx in &surf_pol {
+                            for &a_s_u16 in &sp_atoms[start..end] {
+                                let a_idx = surf_pol[a_s_u16 as usize];
                                 let ai = self.chem.cos_activity[a_idx];
                                 if ai <= 1e-8 {
                                     continue;
                                 }
-                                let r_cut = self.vdw[a_idx] + rb + gap_s1;
+                                let r_sum = self.vdw[a_idx] + rb;
+                                let r_cut = r_sum + gap_s1;
                                 let dx = sub(xb_w, self.centers[a_idx]);
                                 let d2 = dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2];
                                 if d2 >= r_cut * r_cut {
                                     continue;
                                 }
                                 let d = d2.sqrt();
+                                if d - r_sum < 1.2 {
+                                    n_tight += 1;
+                                }
                                 let u = ((r_cut - d) / gap_s1).clamp(0.0, 1.0);
                                 let psi = ((4.0f64 / 3.0f64) * u).clamp(0.0, 1.0);
                                 if psi <= 0.0 {
@@ -2817,51 +3063,204 @@ impl MorphMc {
                                 }
                             }
                         }
-                        sum_pos
+                        if self.chem.cos_sat[0] > 0.0 {
+                            let d_rot = ChemistryModel::cryst_rot_dev(r_rel);
+                            let g_rot = ((0.75 - d_rot) / 0.45).clamp(0.28, 1.0);
+                            let g_tight = (((n_tight as f64) - 2.0) / 4.0).clamp(0.35, 1.0);
+                            sum_pos * g_rot * g_tight
+                        } else {
+                            sum_pos
+                        }
                     };
 
-                    let m_pair_cut = if self.chem.cos_sat[0] > 0.0 { 1.02 } else { 0.35 };
-                    let mut stage1_cos: Vec<(f64, usize, usize, usize)> = Vec::new();
-                    for &i in &surf_pol {
-                        let ui = &self.chem.cos_u[i];
-                        let vi = &self.chem.cos_v[i];
-                        let ni = self.body_normals[i];
-                        let target = [-ni[0], -ni[1], -ni[2]];
-                        for &j in &surf_pol {
-                            if i == j {
-                                continue;
-                            }
-                            let uj = &self.chem.cos_u[j];
-                            let vj = &self.chem.cos_v[j];
-                            let mut m_ij = 0.0f64;
-                            for c_k in 0..8 {
-                                m_ij += ui[c_k] * vj[c_k] + uj[c_k] * vi[c_k];
-                            }
-                            m_ij *= 0.5;
-                            if m_ij <= m_pair_cut {
-                                continue;
-                            }
-                            let nj = self.body_normals[j];
+                    let m_pair_cut = if self.chem.cos_sat[0] > 0.0 { 0.99 } else { 0.35 };
+                    let s2 = std::f64::consts::FRAC_1_SQRT_2;
+                    let s3 = 0.5 * 3.0f64.sqrt();
+                    let std_cryst_rots: [[[f64; 3]; 3]; 14] = [
+                        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+                        [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
+                        [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
+                        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                        [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+                        [[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+                        [[-0.5, -s3, 0.0], [s3, -0.5, 0.0], [0.0, 0.0, 1.0]],
+                        [[-0.5, s3, 0.0], [-s3, -0.5, 0.0], [0.0, 0.0, 1.0]],
+                        [[0.5, -s3, 0.0], [s3, 0.5, 0.0], [0.0, 0.0, 1.0]],
+                        [[0.5, s3, 0.0], [-s3, 0.5, 0.0], [0.0, 0.0, 1.0]],
+                        [[-0.5, s3, 0.0], [s3, 0.5, 0.0], [0.0, 0.0, -1.0]],
+                        [[-0.5, -s3, 0.0], [-s3, 0.5, 0.0], [0.0, 0.0, -1.0]],
+                    ];
+                    let _ = s2;
+                    let k_start = if self.chem.cos_sat[0] > 0.0 { 12usize } else { 0usize };
+                    let k_limit = if self.chem.cos_sat[0] > 0.0 { 26usize } else { 12usize };
+                    let cand_rot = |ni: Vec3, nj: Vec3, k: usize| -> Option<[[f64; 3]; 3]> {
+                        if k < 12 {
+                            let target = [-ni[0], -ni[1], -ni[2]];
                             let r_align = rotation_between_unit(nj, target);
-                            let sep1 = self.vdw[i] + self.vdw[j] + 1.8;
-                            let xi_shift = add(self.centers[i], scale(ni, sep1));
-                            for k in 0..12usize {
-                                let psi = (k as f64) * (2.0 * std::f64::consts::PI / 12.0);
-                                let half_psi = 0.5 * psi;
-                                let q_twist = [
-                                    half_psi.cos(),
-                                    ni[0] * half_psi.sin(),
-                                    ni[1] * half_psi.sin(),
-                                    ni[2] * half_psi.sin(),
-                                ];
-                                let r0 = matmul(rotation(q_twist), r_align);
-                                let t0 = sub(xi_shift, matvec(r0, self.centers[j]));
-                                if norm(t0) < min_com_dist {
+                            let psi = (k as f64) * (2.0 * std::f64::consts::PI / 12.0);
+                            let half_psi = 0.5 * psi;
+                            let q_twist = [
+                                half_psi.cos(),
+                                ni[0] * half_psi.sin(),
+                                ni[1] * half_psi.sin(),
+                                ni[2] * half_psi.sin(),
+                            ];
+                            return Some(matmul(rotation(q_twist), r_align));
+                        }
+                        let r_std = std_cryst_rots[k - 12];
+                        let r_nj = matvec(r_std, nj);
+                        if ni[0] * r_nj[0] + ni[1] * r_nj[1] + ni[2] * r_nj[2] > -0.25 {
+                            return None;
+                        }
+                        Some(r_std)
+                    };
+                    let mut stage1_cos: Vec<(f64, usize, usize, usize)> = Vec::new();
+                    if self.chem.cos_sat[0] > 0.0 {
+                        let sp_sub: Vec<usize> = {
+                            let mut v: Vec<usize> = Vec::new();
+                            for &idx in &surf_pol {
+                                let xi = self.centers[idx];
+                                if v.iter().all(|&k_idx| norm(sub(xi, self.centers[k_idx])) >= 2.2) {
+                                    v.push(idx);
+                                }
+                            }
+                            v
+                        };
+                        for k in 12..26 {
+                            let r0 = std_cryst_rots[k - 12];
+                            let q0 = quaternion(r0);
+                            let rj_all: Vec<Vec3> =
+                                sp_sub.iter().map(|&j| matvec(r0, self.centers[j])).collect();
+                            let rnj_all: Vec<Vec3> =
+                                sp_sub.iter().map(|&j| matvec(r0, self.body_normals[j])).collect();
+                            for &i in &sp_sub {
+                                let ni = self.body_normals[i];
+                                let xi = self.centers[i];
+                                let ri_vdw = self.vdw[i];
+                                for (j_s, &j) in sp_sub.iter().enumerate() {
+                                    if i == j {
+                                        continue;
+                                    }
+                                    let r_nj = rnj_all[j_s];
+                                    if ni[0] * r_nj[0] + ni[1] * r_nj[1] + ni[2] * r_nj[2] > -0.20
+                                    {
+                                        continue;
+                                    }
+                                    let sep1 = ri_vdw + self.vdw[j] + 1.8;
+                                    let t_init = sub(add(xi, scale(ni, sep1)), rj_all[j_s]);
+                                    if norm(t_init) < min_com_dist {
+                                        continue;
+                                    }
+                                    let mut t_ok = None;
+                                    for step in 0..4 {
+                                        let tc = add(t_init, scale(ni, 0.7 * (step as f64)));
+                                        if !self.tree.overlaps(
+                                            &placed_id,
+                                            &Placed::new(Pose {
+                                                position: tc,
+                                                orientation: q0,
+                                            }),
+                                        ) {
+                                            t_ok = Some(tc);
+                                            break;
+                                        }
+                                    }
+                                    let Some(t0) = t_ok else {
+                                        continue;
+                                    };
+                                    let sc = eval_cos_pos_sp(r0, t0);
+                                    if sc > 0.35 {
+                                        stage1_cos.push((sc, i, j, k));
+                                    }
+                                }
+                            }
+                        }
+                        for &i in &sp_sub {
+                            let ni = self.body_normals[i];
+                            let xi = self.centers[i];
+                            let ri_vdw = self.vdw[i];
+                            for &j in &sp_sub {
+                                if i == j {
                                     continue;
                                 }
-                                let sc = eval_cos_pos_sp(r0, t0);
-                                if sc > 0.35 {
-                                    stage1_cos.push((sc, i, j, k));
+                                let nj = self.body_normals[j];
+                                for k in 0..12 {
+                                    let Some(r0) = cand_rot(ni, nj, k) else {
+                                        continue;
+                                    };
+                                    if ChemistryModel::cryst_rot_dev(r0) > 0.03 {
+                                        continue;
+                                    }
+                                    let sep1 = ri_vdw + self.vdw[j] + 1.8;
+                                    let t_init = sub(add(xi, scale(ni, sep1)), matvec(r0, self.centers[j]));
+                                    if norm(t_init) < min_com_dist {
+                                        continue;
+                                    }
+                                    let q0 = quaternion(r0);
+                                    let mut t_ok = None;
+                                    for step in 0..4 {
+                                        let tc = add(t_init, scale(ni, 0.7 * (step as f64)));
+                                        if !self.tree.overlaps(
+                                            &placed_id,
+                                            &Placed::new(Pose {
+                                                position: tc,
+                                                orientation: q0,
+                                            }),
+                                        ) {
+                                            t_ok = Some(tc);
+                                            break;
+                                        }
+                                    }
+                                    let Some(t0) = t_ok else {
+                                        continue;
+                                    };
+                                    let sc = eval_cos_pos_sp(r0, t0);
+                                    if sc > 0.35 {
+                                        stage1_cos.push((sc, i, j, k));
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for &i in &surf_pol {
+                            let ui = &self.chem.cos_u[i];
+                            let vi = &self.chem.cos_v[i];
+                            let ni = self.body_normals[i];
+                            for &j in &surf_pol {
+                                if i == j {
+                                    continue;
+                                }
+                                let uj = &self.chem.cos_u[j];
+                                let vj = &self.chem.cos_v[j];
+                                let mut m_ij = 0.0f64;
+                                for c_k in 0..8 {
+                                    m_ij += ui[c_k] * vj[c_k] + uj[c_k] * vi[c_k];
+                                }
+                                m_ij *= 0.5;
+                                if m_ij <= m_pair_cut {
+                                    continue;
+                                }
+                                let nj = self.body_normals[j];
+                                for k in k_start..k_limit {
+                                    let Some(r0) = cand_rot(ni, nj, k) else {
+                                        continue;
+                                    };
+                                    let sep1 = self.vdw[i] + self.vdw[j] + 1.8;
+                                    let xi_shift = add(self.centers[i], scale(ni, sep1));
+                                    let t0 = sub(xi_shift, matvec(r0, self.centers[j]));
+                                    if norm(t0) < min_com_dist {
+                                        continue;
+                                    }
+                                    let sc = if sr_clashes(r0, t0, false) {
+                                        0.0
+                                    } else {
+                                        eval_cos_pos_sp(r0, t0)
+                                    };
+                                    if sc > 0.35 {
+                                        stage1_cos.push((sc, i, j, k));
+                                    }
                                 }
                             }
                         }
@@ -2870,13 +3269,29 @@ impl MorphMc {
                         b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
                     });
                     let mut top_s1_cos: Vec<(f64, usize, usize, usize)> = Vec::new();
-                    let cos_s2_limit = (count * 2).max(128);
+                    let cos_s2_limit = if self.chem.cos_sat[0] > 0.0 {
+                        (count * 4).max(240)
+                    } else {
+                        (count * 3).max(180)
+                    };
+                    let mut s1_rot_use: [usize; 15] = [0; 15];
                     for cap in [1usize, 2, 4, 8] {
                         let mut s1_use: std::collections::HashMap<usize, usize> =
                             std::collections::HashMap::new();
                         for &(sc, i, j, k) in &stage1_cos {
                             if top_s1_cos.len() >= cos_s2_limit {
                                 break;
+                            }
+                            let r_bucket = if k >= 12 { k - 12 } else { 14 };
+                            let r_cap = if self.chem.cos_sat[0] > 0.0 {
+                                if r_bucket < 14 { 8 * cap } else { 4 * cap }
+                            } else if r_bucket < 14 {
+                                20 * cap
+                            } else {
+                                40 * cap
+                            };
+                            if s1_rot_use[r_bucket] >= r_cap {
+                                continue;
                             }
                             if top_s1_cos
                                 .iter()
@@ -2891,23 +3306,16 @@ impl MorphMc {
                             }
                             *s1_use.entry(i).or_insert(0) += 1;
                             *s1_use.entry(j).or_insert(0) += 1;
+                            s1_rot_use[r_bucket] += 1;
                             top_s1_cos.push((sc, i, j, k));
                         }
                     }
                 for &(s1_sc, i, j, k) in &top_s1_cos {
                     let ni = self.body_normals[i];
                     let nj = self.body_normals[j];
-                    let target = [-ni[0], -ni[1], -ni[2]];
-                    let r_align = rotation_between_unit(nj, target);
-                    let psi = (k as f64) * (2.0 * std::f64::consts::PI / 12.0);
-                    let half_psi = 0.5 * psi;
-                    let q_twist = [
-                        half_psi.cos(),
-                        ni[0] * half_psi.sin(),
-                        ni[1] * half_psi.sin(),
-                        ni[2] * half_psi.sin(),
-                    ];
-                    let r_base = matmul(rotation(q_twist), r_align);
+                    let Some(r_base) = cand_rot(ni, nj, k) else {
+                        continue;
+                    };
                     let ref_ax = if ni[0].abs() < 0.9 {
                         [1.0, 0.0, 0.0]
                     } else {
@@ -2946,7 +3354,17 @@ impl MorphMc {
                         let scale_ang: f64 = if rnd == 0 { 1.0 } else { 0.5 };
                         let mut rnd_best_r = r_cur;
                         let mut rnd_best_shift = t_shift;
-                        for &dpsi_deg in &[-10.0 * scale_ang, 0.0, 10.0 * scale_ang] {
+                        let dpsi_opts: &[f64] = if k >= 12 || self.chem.cos_sat[0] > 0.0 {
+                            &[0.0]
+                        } else {
+                            &[-10.0 * scale_ang, 0.0, 10.0 * scale_ang]
+                        };
+                        let tilt_count = if k >= 12 || self.chem.cos_sat[0] > 0.0 {
+                            1usize
+                        } else {
+                            9usize
+                        };
+                        for &dpsi_deg in dpsi_opts {
                             let hp: f64 = 0.5 * dpsi_deg.to_radians();
                             let q_tw = [
                                 hp.cos(),
@@ -2955,7 +3373,7 @@ impl MorphMc {
                                 ni[2] * hp.sin(),
                             ];
                             let r_tw = matmul(rotation(q_tw), r_cur);
-                            for r_tilt in &r_tilts_9 {
+                            for r_tilt in &r_tilts_9[..tilt_count] {
                                 let r_rel = matmul(*r_tilt, r_tw);
                                 let q_rel = quaternion(r_rel);
                                 let n_dir = matvec(*r_tilt, ni);
@@ -3064,18 +3482,31 @@ impl MorphMc {
                     }
                     for (ep_val, mut pose) in cand_list {
                         let s2_sc = eval_cos_sp(rotation(pose.orientation), pose.position);
-                        let t_norm = norm(pose.position);
-                        let t_hat = if t_norm > 1e-6 {
-                            scale(pose.position, 1.0 / t_norm)
-                        } else {
-                            [1.0, 0.0, 0.0]
-                        };
-                        let mut e_prewell = self.pair_surrogate_energy(identity, pose);
-                        for _ in 0..32 {
-                            if e_prewell >= 0.0 {
-                                break;
+                        if self.chem.cos_sat[0] <= 0.0 {
+                            let t_norm = norm(pose.position);
+                            let t_hat = if t_norm > 1e-6 {
+                                scale(pose.position, 1.0 / t_norm)
+                            } else {
+                                [1.0, 0.0, 0.0]
+                            };
+                            let mut e_prewell = self.pair_surrogate_energy(identity, pose);
+                            for _ in 0..32 {
+                                if e_prewell >= 0.0 {
+                                    break;
+                                }
+                                let next_pos = add(pose.position, scale(t_hat, 0.15));
+                                let next_pose = Pose {
+                                    position: next_pos,
+                                    orientation: pose.orientation,
+                                };
+                                if !self.tree.overlaps(&placed_id, &Placed::new(next_pose)) {
+                                    pose = next_pose;
+                                    e_prewell = self.pair_surrogate_energy(identity, pose);
+                                } else {
+                                    break;
+                                }
                             }
-                            let next_pos = add(pose.position, scale(t_hat, 0.15));
+                            let next_pos = add(pose.position, scale(t_hat, 0.45));
                             let next_pose = Pose {
                                 position: next_pos,
                                 orientation: pose.orientation,
@@ -3083,20 +3514,11 @@ impl MorphMc {
                             if !self.tree.overlaps(&placed_id, &Placed::new(next_pose)) {
                                 pose = next_pose;
                                 e_prewell = self.pair_surrogate_energy(identity, pose);
-                            } else {
-                                break;
                             }
-                        }
-                        let next_pos = add(pose.position, scale(t_hat, 0.45));
-                        let next_pose = Pose {
-                            position: next_pos,
-                            orientation: pose.orientation,
-                        };
-                        if !self.tree.overlaps(&placed_id, &Placed::new(next_pose)) {
-                            pose = next_pose;
-                            e_prewell = self.pair_surrogate_energy(identity, pose);
-                        }
-                        if e_prewell < 0.0 {
+                            if e_prewell < 0.0 {
+                                continue;
+                            }
+                        } else if ep_val >= -2.0 {
                             continue;
                         }
                         by_cos.push((
@@ -3110,8 +3532,105 @@ impl MorphMc {
                     }
                 }
                     by_cos.sort_by(|a, b| {
-                        b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1))
+                        if self.chem.cos_sat[0] > 0.0 {
+                            b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0))
+                        } else {
+                            b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1))
+                        }
                     });
+                    if self.chem.cos_sat[0] > 0.0 && by_cos.len() > 2 {
+                        let m_c = by_cos.len();
+                        let mut rots_c: Vec<[[f64; 3]; 3]> = Vec::with_capacity(m_c);
+                        let mut r_invs_c: Vec<[[f64; 3]; 3]> = Vec::with_capacity(m_c);
+                        let mut t_invs_c: Vec<Vec3> = Vec::with_capacity(m_c);
+                        let mut is_c2_self: Vec<bool> = Vec::with_capacity(m_c);
+                        for &(_, _, _, _, _, pose) in &by_cos {
+                            let r_m = rotation(pose.orientation);
+                            let r_inv = transpose(r_m);
+                            let t_inv = matvec(r_inv, pose.position).map(|x| -x);
+                            let tr_m = r_m[0][0] + r_m[1][1] + r_m[2][2];
+                            let t2 = add(matvec(r_m, pose.position), pose.position);
+                            is_c2_self.push((tr_m + 1.0).abs() < 0.25 && norm(t2) < 4.5);
+                            rots_c.push(r_m);
+                            r_invs_c.push(r_inv);
+                            t_invs_c.push(t_inv);
+                        }
+                        let mut cyc_deg = vec![0usize; m_c];
+                        for a in 0..m_c {
+                            let ta = by_cos[a].5.position;
+                            let ra = rots_c[a];
+                            for b in (a + 1)..m_c {
+                                let tb = by_cos[b].5.position;
+                                let rb = rots_c[b];
+                                // Check 3-cycle: g_a * g_b == g_c (or g_c^-1)
+                                for &(t_b, r_b) in &[(tb, rb), (t_invs_c[b], r_invs_c[b])] {
+                                    let t_ab = add(matvec(ra, t_b), ta);
+                                    let r_ab = matmul(ra, r_b);
+                                    for c in 0..m_c {
+                                        if c == a || c == b {
+                                            continue;
+                                        }
+                                        let hit_dir = norm(sub(t_ab, by_cos[c].5.position)) < 6.5 && {
+                                            let rd = matmul(transpose(r_ab), rots_c[c]);
+                                            rd[0][0] + rd[1][1] + rd[2][2] > 2.65
+                                        };
+                                        let hit_inv = norm(sub(t_ab, t_invs_c[c])) < 6.5 && {
+                                            let rd = matmul(transpose(r_ab), r_invs_c[c]);
+                                            rd[0][0] + rd[1][1] + rd[2][2] > 2.65
+                                        };
+                                        if hit_dir || hit_inv {
+                                            cyc_deg[a] += 2;
+                                            cyc_deg[b] += 2;
+                                            cyc_deg[c] += 2;
+                                        }
+                                    }
+                                }
+                                // Check commuting 4-cycle: g_a * g_b == g_b * g_a
+                                let t_ab = add(matvec(ra, tb), ta);
+                                let t_ba = add(matvec(rb, ta), tb);
+                                if norm(sub(t_ab, t_ba)) < 6.5 {
+                                    let r_ab = matmul(ra, rb);
+                                    let r_ba = matmul(rb, ra);
+                                    let rd = matmul(transpose(r_ab), r_ba);
+                                    if rd[0][0] + rd[1][1] + rd[2][2] > 2.65 {
+                                        let d_cross = norm(sub(ta, tb));
+                                        if d_cross > 10.0 {
+                                            cyc_deg[a] += 3;
+                                            cyc_deg[b] += 3;
+                                        }
+                                    }
+                                }
+                            }
+                            // Check screw-axis closure: g_a^2 == g_c, g_a^3 == g_c, or g_a^4 == g_c
+                            let mut t_pow = ta;
+                            let mut r_pow = ra;
+                            for p_ord in 2..=4 {
+                                t_pow = add(matvec(ra, t_pow), ta);
+                                r_pow = matmul(ra, r_pow);
+                                let tr_p = r_pow[0][0] + r_pow[1][1] + r_pow[2][2];
+                                if tr_p > 2.65 && norm(t_pow) > 15.0 {
+                                    for c in 0..m_c {
+                                        if c == a {
+                                            continue;
+                                        }
+                                        let tr_c = rots_c[c][0][0] + rots_c[c][1][1] + rots_c[c][2][2];
+                                        if tr_c > 2.65
+                                            && (norm(sub(t_pow, by_cos[c].5.position)) < 7.0
+                                                || norm(sub(t_pow, t_invs_c[c])) < 7.0)
+                                        {
+                                            cyc_deg[a] += 4 * p_ord;
+                                            cyc_deg[c] += 4 * p_ord;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for idx in 0..m_c {
+                            let mult = 1.0 + 0.10 * (cyc_deg[idx].min(10) as f64);
+                            by_cos[idx].1 = ((by_cos[idx].1 as f64) * mult) as usize;
+                        }
+                        by_cos.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+                    }
                 }
 
                 let mut selected: Vec<(usize, Pose, f64)> = Vec::with_capacity(count);
@@ -3119,13 +3638,7 @@ impl MorphMc {
                 let half_count = count / 2;
                 let pools: Vec<(&Vec<(usize, usize, f64, usize, usize, Pose)>, usize, [usize; 3])> =
                     if !by_cos.is_empty() && self.chem.cos_sat[0] > 0.0 {
-                        let q_m = (count * 12) / 32;
-                        let q_c = (count * 24) / 32;
-                        vec![
-                            (&by_motif, q_m, [1usize, 2, usize::MAX]),
-                            (&by_cos, q_c, [1usize, 2, usize::MAX]),
-                            (&by_area, count, [2usize, 5, usize::MAX]),
-                        ]
+                        vec![(&by_cos, count, [1usize, 2, usize::MAX])]
                     } else if !by_cos.is_empty() {
                         let q_m = (count * 12) / 32;
                         let q_c = (count * 29) / 32;
@@ -3144,7 +3657,18 @@ impl MorphMc {
                     let pool_start = selected.len();
                     let mut atom_use: std::collections::HashMap<usize, usize> =
                         std::collections::HashMap::new();
+                    let mut rot_sel_use: [usize; 5] = [0; 5];
                     for cap in caps {
+                        let rot_cap = if self.chem.cos_sat[0] > 0.0 {
+                            match cap {
+                                1 => (target_sel / 4).max(6),
+                                2 => (target_sel / 3).max(10),
+                                _ => usize::MAX,
+                            }
+                        } else {
+                            usize::MAX
+                        };
+                        let tr_cut = if self.chem.cos_sat[0] > 0.0 { 7.5 } else { 3.5 };
                         for &(_, _, e_pair, i, j, pose) in pool {
                             if selected.len() >= target_sel {
                                 break;
@@ -3155,18 +3679,33 @@ impl MorphMc {
                                 continue;
                             }
                             let r_p = rotation(pose.orientation);
+                            let tr_p = r_p[0][0] + r_p[1][1] + r_p[2][2];
+                            let rot_cls = if tr_p > 2.5 {
+                                0usize
+                            } else if tr_p > 1.5 {
+                                1usize
+                            } else if tr_p > 0.5 {
+                                2usize
+                            } else if tr_p > -0.5 {
+                                3usize
+                            } else {
+                                4usize
+                            };
+                            if rot_sel_use[rot_cls] >= rot_cap {
+                                continue;
+                            }
                             let r_inv = transpose(r_p);
                             let inv_pos = matvec(r_inv, pose.position).map(|x| -x);
                             let distinct = selected.iter().all(|&(_, q, _)| {
                                 let r_q = rotation(q.orientation);
-                                let same_direct = if norm(sub(pose.position, q.position)) < 3.5 {
+                                let same_direct = if norm(sub(pose.position, q.position)) < tr_cut {
                                     let r_diff = matmul(transpose(r_p), r_q);
                                     let tr = r_diff[0][0] + r_diff[1][1] + r_diff[2][2];
                                     ((tr - 1.0) * 0.5).clamp(-1.0, 1.0).acos() < rot_cut
                                 } else {
                                     false
                                 };
-                                let same_inv = if norm(sub(inv_pos, q.position)) < 3.5 {
+                                let same_inv = if norm(sub(inv_pos, q.position)) < tr_cut {
                                     let r_diff = matmul(transpose(r_inv), r_q);
                                     let tr = r_diff[0][0] + r_diff[1][1] + r_diff[2][2];
                                     ((tr - 1.0) * 0.5).clamp(-1.0, 1.0).acos() < rot_cut
@@ -3178,6 +3717,7 @@ impl MorphMc {
                             if distinct {
                                 *atom_use.entry(i).or_insert(0) += 1;
                                 *atom_use.entry(j).or_insert(0) += 1;
+                                rot_sel_use[rot_cls] += 1;
                                 let pool_rank = selected.len() - pool_start;
                                 selected.push((pool_rank, pose, e_pair));
                             }
@@ -3945,7 +4485,7 @@ impl MorphMc {
     fn coop_single_body_sparse(
         &self,
         b: usize,
-        _pose_b: Pose,
+        pose_b: Pose,
         contacts: &[(usize, PatchContact, PatchContact)],
     ) -> f64 {
         if !self.chem.has_cooperativity() || self.patch.is_empty() || contacts.is_empty() {
@@ -3954,6 +4494,7 @@ impl MorphMc {
         let w_wedge = self.chem.coop_weights[0];
         let w_tri = self.chem.coop_weights[1];
         let has_junc = self.chem.has_junction();
+        let univ_sym = self.chem.cos_sat[0] > 0.0;
         let lookup_eff_phi_b = |d: usize| -> f64 {
             for &(c, ref pb, ref pc) in contacts {
                 if c == d {
@@ -3984,7 +4525,16 @@ impl MorphMc {
                     let mut phi_c1c2 = 0.5
                         * (self.chem.coop_eff_phi(&self.patch[c1][c2])
                             + self.chem.coop_eff_phi(&self.patch[c2][c1]));
-                    if phi_c1c2 == 0.0 && self.chem.cos_sat[0] > 0.0 {
+                    if phi_c1c2 > 0.0
+                        && univ_sym
+                        && !ChemistryModel::is_crystal_tri_poses(
+                            pose_b,
+                            self.poses[c1],
+                            self.poses[c2],
+                        )
+                    {
+                        phi_c1c2 = 0.0;
+                    } else if phi_c1c2 == 0.0 && univ_sym {
                         let pos_c1 = self.poses[c1].position;
                         let mut quad_sum = 0.0f64;
                         for l in self.body_grid.near(&pos_c1) {
@@ -3998,7 +4548,16 @@ impl MorphMc {
                                 let phi_c2l = 0.5
                                     * (self.chem.coop_eff_phi(&self.patch[c2][l])
                                         + self.chem.coop_eff_phi(&self.patch[l][c2]));
-                                quad_sum += phi_c1l * phi_c2l;
+                                if phi_c2l > 0.0
+                                    && ChemistryModel::is_crystal_quad_poses(
+                                        pose_b,
+                                        self.poses[c1],
+                                        self.poses[c2],
+                                        self.poses[l],
+                                    )
+                                {
+                                    quad_sum += phi_c1l * phi_c2l;
+                                }
                             }
                         }
                         if quad_sum > 0.0 {
@@ -4033,7 +4592,16 @@ impl MorphMc {
                     let psi_c = ChemistryModel::coop_psi(u_cb, p_cd.u);
                     let wedge_c = phi_cb * phi_cd * psi_c;
                     let mut phi_bd = lookup_eff_phi_b(d);
-                    if phi_bd == 0.0 && self.chem.cos_sat[0] > 0.0 {
+                    if phi_bd > 0.0
+                        && univ_sym
+                        && !ChemistryModel::is_crystal_tri_poses(
+                            self.poses[c],
+                            pose_b,
+                            self.poses[d],
+                        )
+                    {
+                        phi_bd = 0.0;
+                    } else if phi_bd == 0.0 && univ_sym {
                         let mut quad_sum = 0.0f64;
                         for &(l, ref pb_l, ref pc_l) in contacts {
                             if l == c || l == d {
@@ -4045,7 +4613,16 @@ impl MorphMc {
                                 let phi_dl = 0.5
                                     * (self.chem.coop_eff_phi(&self.patch[d][l])
                                         + self.chem.coop_eff_phi(&self.patch[l][d]));
-                                quad_sum += phi_bl * phi_dl;
+                                if phi_dl > 0.0
+                                    && ChemistryModel::is_crystal_quad_poses(
+                                        self.poses[c],
+                                        pose_b,
+                                        self.poses[d],
+                                        self.poses[l],
+                                    )
+                                {
+                                    quad_sum += phi_bl * phi_dl;
+                                }
                             }
                         }
                         if quad_sum > 0.0 {
@@ -4060,7 +4637,7 @@ impl MorphMc {
             }
         }
         // 3. Vertex on second-shell neighbor l: wedge (c1, c2) on vertex l where b closes a 4-cycle l - c1 - b - c2 - l.
-        if self.chem.cos_sat[0] > 0.0 && w_tri != 0.0 && contacts.len() >= 2 {
+        if univ_sym && w_tri != 0.0 && contacts.len() >= 2 {
             let mut l_cands: Vec<usize> = Vec::new();
             for &(c, _, _) in contacts {
                 let pos_c = self.poses[c].position;
@@ -4095,10 +4672,24 @@ impl MorphMc {
                         if phi_bk <= 0.0 {
                             continue;
                         }
+                        if !ChemistryModel::is_crystal_quad_poses(
+                            self.poses[l],
+                            self.poses[j],
+                            self.poses[k],
+                            pose_b,
+                        ) {
+                            continue;
+                        }
                         let phi_jk = 0.5
                             * (self.chem.coop_eff_phi(&self.patch[j][k])
                                 + self.chem.coop_eff_phi(&self.patch[k][j]));
-                        if phi_jk > 0.0 {
+                        if phi_jk > 0.0
+                            && ChemistryModel::is_crystal_tri_poses(
+                                self.poses[l],
+                                self.poses[j],
+                                self.poses[k],
+                            )
+                        {
                             continue;
                         }
                         let psi_l = ChemistryModel::coop_psi(u_lj, u_lk);
@@ -4116,7 +4707,16 @@ impl MorphMc {
                                 let phi_km = 0.5
                                     * (self.chem.coop_eff_phi(&self.patch[k][m])
                                         + self.chem.coop_eff_phi(&self.patch[m][k]));
-                                quad_without_b += phi_jm * phi_km;
+                                if phi_km > 0.0
+                                    && ChemistryModel::is_crystal_quad_poses(
+                                        self.poses[l],
+                                        self.poses[j],
+                                        self.poses[k],
+                                        self.poses[m],
+                                    )
+                                {
+                                    quad_without_b += phi_jm * phi_km;
+                                }
                             }
                         }
                         let quad_with_b = quad_without_b + phi_bj * phi_bk;
@@ -4135,8 +4735,13 @@ impl MorphMc {
     }
 
     /// Cooperative many-body surface-field energy on a subset of vertex bodies `vertices`
-    /// evaluated against the patch matrix `mat`.
-    fn coop_vertices_from_matrix(&self, mat: &[Vec<PatchContact>], vertices: &[usize]) -> f64 {
+    /// evaluated against the patch matrix `mat` and poses `poses`.
+    fn coop_vertices_from_matrix(
+        &self,
+        mat: &[Vec<PatchContact>],
+        vertices: &[usize],
+        poses: &[Pose],
+    ) -> f64 {
         if !self.chem.has_cooperativity() || mat.is_empty() || vertices.is_empty() {
             return 0.0;
         }
@@ -4144,6 +4749,7 @@ impl MorphMc {
         let w_wedge = self.chem.coop_weights[0];
         let w_tri = self.chem.coop_weights[1];
         let has_junc = self.chem.has_junction();
+        let univ_sym = self.chem.cos_sat[0] > 0.0;
         let mut e_coop = 0.0f64;
         for &i in vertices {
             let mut active: Vec<(usize, f64, Vec3)> = Vec::new();
@@ -4161,7 +4767,12 @@ impl MorphMc {
                         let mut phi_jk = 0.5
                             * (self.chem.coop_eff_phi(&mat[j][k])
                                 + self.chem.coop_eff_phi(&mat[k][j]));
-                        if phi_jk == 0.0 && self.chem.cos_sat[0] > 0.0 {
+                        if phi_jk > 0.0
+                            && univ_sym
+                            && !ChemistryModel::is_crystal_tri_poses(poses[i], poses[j], poses[k])
+                        {
+                            phi_jk = 0.0;
+                        } else if phi_jk == 0.0 && univ_sym {
                             let mut quad_sum = 0.0f64;
                             for l in 0..n {
                                 if l == i || l == j || l == k {
@@ -4174,7 +4785,13 @@ impl MorphMc {
                                     let phi_kl = 0.5
                                         * (self.chem.coop_eff_phi(&mat[k][l])
                                             + self.chem.coop_eff_phi(&mat[l][k]));
-                                    quad_sum += phi_jl * phi_kl;
+                                    if phi_kl > 0.0
+                                        && ChemistryModel::is_crystal_quad_poses(
+                                            poses[i], poses[j], poses[k], poses[l],
+                                        )
+                                    {
+                                        quad_sum += phi_jl * phi_kl;
+                                    }
                                 }
                             }
                             if quad_sum > 0.0 {
@@ -4193,12 +4810,12 @@ impl MorphMc {
     }
 
     /// Total cooperative many-body surface-field energy across the full `n x n` patch matrix `mat`.
-    fn coop_total_from_matrix(&self, mat: &[Vec<PatchContact>], _poses: &[Pose]) -> f64 {
+    fn coop_total_from_matrix(&self, mat: &[Vec<PatchContact>], poses: &[Pose]) -> f64 {
         if !self.chem.has_cooperativity() || mat.is_empty() {
             return 0.0;
         }
         let vertices: Vec<usize> = (0..mat.len()).collect();
-        self.coop_vertices_from_matrix(mat, &vertices)
+        self.coop_vertices_from_matrix(mat, &vertices, poses)
     }
 
     /// Evaluate sparse `SingleBodyDelta` for moving single body `b` from `old` to `new`
@@ -4726,6 +5343,7 @@ impl MorphMc {
         let mut u6_a = Vec::new();
         let mut u6_b = Vec::new();
         let mut cos_pairs: Vec<(usize, usize, f64)> = Vec::new();
+        let mut n_tight = 0usize;
         let mut any_patch = false;
         let mut any_28 = false;
         for (i, ya) in active_a {
@@ -4760,6 +5378,9 @@ impl MorphMc {
                     if ai_cos && self.chem.cos_activity[j] > 1e-8 {
                         let u = ((2.8 - g) * (1.0 / 2.8)).clamp(0.0, 1.0);
                         cos_pairs.push((i, j, ChemistryModel::hat_b12(u)));
+                        if g < 0.7 {
+                            n_tight += 1;
+                        }
                     }
                 }
             }
@@ -4768,7 +5389,7 @@ impl MorphMc {
             return (PatchContact::default(), PatchContact::default());
         }
         let g_cos = if has_cos {
-            let s_cos = self.chem.eval_cos_score(&cos_pairs, n);
+            let s_cos = self.chem.eval_cos_score_with_sym(&cos_pairs, n, r_rel, n_tight);
             (s_cos / 0.18).clamp(0.0, 1.0)
         } else {
             1.0
@@ -4880,6 +5501,7 @@ impl MorphMc {
         let mut tn_pairs: Vec<(usize, usize, Vec3, f64)> = Vec::new();
         let mut clash_candidates: Vec<(usize, usize, f64)> = Vec::new();
         let mut cos_pairs: Vec<(usize, usize, f64)> = Vec::new();
+        let mut n_tight = 0usize;
         let mut hof_cands: [Vec<(usize, usize, f64)>; 5] = Default::default();
 
         let r_chem_bound2 = (self.tree.bound + max_chem_cut) * (self.tree.bound + max_chem_cut);
@@ -4959,6 +5581,9 @@ impl MorphMc {
                 }
                 if has_cos && self.chem.cos_activity[i] > 1e-8 && self.chem.cos_activity[j] > 1e-8 {
                     cos_pairs.push((i, j, ChemistryModel::hat_b12(u)));
+                    if g < 0.7 {
+                        n_tight += 1;
+                    }
                 }
                 let fj = self.chem.flags[j];
                 if fi == 0 || fj == 0 {
@@ -5007,7 +5632,7 @@ impl MorphMc {
         }
 
         let s_cos = if any_chem && has_cos {
-            self.chem.eval_cos_score(&cos_pairs, n)
+            self.chem.eval_cos_score_with_sym(&cos_pairs, n, r_rel, n_tight)
         } else {
             0.0
         };
@@ -5948,7 +6573,7 @@ impl MorphMc {
                     }
                 }
             }
-            let coop_old = self.coop_vertices_from_matrix(&self.patch, &coop_vertices);
+            let coop_old = self.coop_vertices_from_matrix(&self.patch, &coop_vertices, &self.poses);
             let mut old_patches: Vec<(usize, usize, PatchContact, PatchContact)> =
                 Vec::with_capacity(patch_updates.len());
             for (u, v, pu, pv) in &patch_updates {
@@ -5959,7 +6584,11 @@ impl MorphMc {
                     std::mem::replace(&mut self.patch[*v][*u], pv.clone()),
                 ));
             }
-            let coop_new = self.coop_vertices_from_matrix(&self.patch, &coop_vertices);
+            let mut new_poses = self.poses.clone();
+            for &(b, p_new) in &moves {
+                new_poses[b] = p_new;
+            }
+            let coop_new = self.coop_vertices_from_matrix(&self.patch, &coop_vertices, &new_poses);
             for (u, v, pu_old, pv_old) in old_patches {
                 self.patch[u][v] = pu_old;
                 self.patch[v][u] = pv_old;
@@ -6406,7 +7035,7 @@ impl MorphMc {
                     }
                 }
             }
-            let coop_old = self.coop_vertices_from_matrix(&self.patch, &coop_vertices);
+            let coop_old = self.coop_vertices_from_matrix(&self.patch, &coop_vertices, &self.poses);
             let mut old_patches: Vec<(usize, usize, PatchContact, PatchContact)> =
                 Vec::with_capacity(patch_updates.len());
             for (u, v, pu, pv) in &patch_updates {
@@ -6417,7 +7046,11 @@ impl MorphMc {
                     std::mem::replace(&mut self.patch[*v][*u], pv.clone()),
                 ));
             }
-            let coop_new = self.coop_vertices_from_matrix(&self.patch, &coop_vertices);
+            let mut new_poses = self.poses.clone();
+            for &(b, p_new) in &moves {
+                new_poses[b] = p_new;
+            }
+            let coop_new = self.coop_vertices_from_matrix(&self.patch, &coop_vertices, &new_poses);
             for (u, v, pu_old, pv_old) in old_patches {
                 self.patch[u][v] = pu_old;
                 self.patch[v][u] = pv_old;

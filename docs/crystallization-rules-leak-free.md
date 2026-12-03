@@ -173,3 +173,21 @@ Result files: `$D/poly/cross.json`, `$D/poly/imprint.json`, `$D/snapmono/surface
 `/vast/xvg/crystal-inductive/knockout/audit.json`, `/vast/xvg/crystal-inductive/runs/where/*/result.json`.
 `export_model.py` writes a per-monomer chemistry model from a pose-level operator; it is
 untested in `morph-mc` because no pose-level operator passed the controls in section 3.
+
+## 8. Is rigid shape plus entropy predictive? First cross-form test
+
+`crossform.py` with the parameter-free burial score (buried pair weight, the proxy for the
+hard-sphere solvent entropy gain; `--npz $D/polymono/npz --only-split all`). 136 proteins,
+285 ordered form pairs. Contacts are ranked against the rigid decoys of the same conformer.
+
+| contacts scored on conformer A | AUROC vs rigid decoys | mean burial |
+|---|---:|---:|
+| form A's own contacts | 0.647 +- 0.011 | 175 |
+| form B's contacts, transplanted | 0.425 +- 0.014 | 103 |
+
+Of 1,105 form-B contacts not shared with form A, 523 were dropped because they needed more
+than 2 A of retraction or kept less than 40 units of burial, so 0.425 is an upper estimate.
+With an independent conformation, the true contacts of another lattice bury less than
+random rigid alternatives. Limits: contact level, not lattice level; burial is a proxy and
+omits the rotational/translational entropy of the bound basin; decoys come from a weak
+burial optimiser, which favours natives in both rows.

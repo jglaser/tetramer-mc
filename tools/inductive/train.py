@@ -113,6 +113,9 @@ class GNN(nn.Module):
         self.head = Head(hidden)
 
     def forward(self, s):
+        return self.head(self.embed(s))
+
+    def embed(self, s):
         X, nrm = s["X"], s["normals"]
         d = torch.cdist(X, X)
         src, dst = torch.nonzero((d < self.cutoff) & (d > 1e-3), as_tuple=True)
@@ -127,11 +130,37 @@ class GNN(nn.Module):
             m = msg(torch.cat([h[src], h[dst], rbf, geo], -1))
             agg = torch.zeros_like(h).index_add(0, src, m) / deg
             h = norm(h + upd(torch.cat([h, agg], -1)))
-        return self.head(h)
+        return h
+
+
+class UnaryGNN(GNN):
+    """Diagnostic: per-atom contact propensity w_i only, no pairing term (not exportable)."""
+    unary = True
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.w = nn.Linear(self.head.u.in_features, 1)
+
+    def forward(self, s):
+        return self.w(self.embed(s)).squeeze(-1)
+
+
+def s_unary(w, pi, pj, psi, pose, n_pose, n):
+    """S = sum over contacting atoms of w_i * den_i / (den_i + C0), den_i = summed pair weight."""
+    z = torch.zeros(n_pose * n, device=w.device, dtype=w.dtype)
+    den_a = z.index_add(0, pose * n + pi, psi)
+    den_b = z.index_add(0, pose * n + pj, psi)
+    wr = w.repeat(n_pose)
+    return 0.5 * (wr * den_a / (den_a + C0) + wr * den_b / (den_b + C0)).view(n_pose, n).sum(1)
+
+
+def split_key(pdb_id, clusters):
+    c = clusters.get(pdb_id)
+    return f"c30:{c['c30']}" if c and c.get("c30") is not None else pdb_id
 
 
 def make_model(name):
-    return dict(burial=Burial, type=TypeModel, env=EnvModel, gnn=GNN,
+    return dict(burial=Burial, type=TypeModel, env=EnvModel, gnn=GNN, unary=UnaryGNN,
                 envnotype=lambda: EnvModel(use_type=False))[name]()
 
 
@@ -140,6 +169,8 @@ def to_dev(s, dev):
 
 
 def scores(model, s):
+    if getattr(model, "unary", False):
+        return s_unary(model(s), s["pi"], s["pj"], s["psi"], s["pose"], s["n_pose"], s["n"])
     U, V, A = model(s)
     return s_cos(U, V, A, s["pi"], s["pj"], s["psi"], s["pose"], s["n_pose"], s["n"])
 
@@ -196,13 +227,17 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--exclude", default=None, help="json list of PDB ids forced into the test split")
+    ap.add_argument("--clusters", default=None, help="json {pdb_id: {c30: id}}; split by 30%-identity cluster")
+    ap.add_argument("--noise", type=float, default=0.0, help="coordinate jitter (A) applied to GNN inputs in training")
     a = ap.parse_args()
     torch.manual_seed(a.seed)
     rng = np.random.default_rng(a.seed)
     dev = torch.device(a.device)
     data = torch.load(a.data, weights_only=False)
     forced = set(json.loads(Path(a.exclude).read_text())) if a.exclude else set()
-    sp = {k: [s for s in data if split_of(s["pdb_id"], forced) == k] for k in ("train", "val", "test")}
+    clus = json.loads(Path(a.clusters).read_text()) if a.clusters else {}
+    forced_keys = {split_key(p, clus) for p in forced}
+    sp = {k: [s for s in data if split_of(split_key(s["pdb_id"], clus), forced_keys) == k] for k in ("train", "val", "test")}
     if a.n_train:
         sp["train"] = [sp["train"][k] for k in rng.permutation(len(sp["train"]))[: a.n_train]]
     print({k: len(v) for k, v in sp.items()}, flush=True)
@@ -224,6 +259,8 @@ def main():
                 acc = 0
                 for k in order[b:b + 8]:
                     s = to_dev(sp["train"][k], dev)
+                    if a.noise > 0:
+                        s["X"] = s["X"] + a.noise * torch.randn_like(s["X"])
                     l = loss_fn(scores(model, s), s)
                     if l is not None:
                         (l / 8).backward()

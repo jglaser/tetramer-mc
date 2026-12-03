@@ -188,6 +188,48 @@ hard-sphere solvent entropy gain; `--npz $D/polymono/npz --only-split all`). 136
 Of 1,105 form-B contacts not shared with form A, 523 were dropped because they needed more
 than 2 A of retraction or kept less than 40 units of burial, so 0.425 is an upper estimate.
 With an independent conformation, the true contacts of another lattice bury less than
-random rigid alternatives. Limits: contact level, not lattice level; burial is a proxy and
+the burial-refined rigid decoys (not less than unrefined random touches; see section 9). Limits: contact level, not lattice level; burial is a proxy and
 omits the rotational/translational entropy of the bound basin; decoys come from a weak
 burial optimiser, which favours natives in both rows.
+
+## 9. Alpha-shape sweep: rigid shape at varying resolution
+
+`alpha_shape_test.py`, `alpha_shape_summary.py`. Conformer A is replaced by its alpha-closed
+solid (region a probe of radius alpha cannot enter; alpha = 0 is the van der Waals union),
+stored as a signed-distance grid (0.8 A). Every pose is slid along the centre-of-mass axis to
+touching and scored by buried surface within 2.8 A. No contact is dropped and nothing is
+fitted. 173 proteins, 340 ordered form pairs, 1,255 own-form and 1,122 other-form contacts.
+AUROC is the mean over proteins.
+
+| alpha (A) | own form vs random touch | other form vs random touch | own form vs burial-optimised | other form vs burial-optimised |
+|---:|---:|---:|---:|---:|
+| 0 | 0.924 | 0.641 | 0.436 | 0.053 |
+| 1.4 | 0.871 | 0.645 | 0.332 | 0.052 |
+| 3 | 0.861 | 0.643 | 0.250 | 0.051 |
+| 6 | 0.796 | 0.639 | 0.132 | 0.044 |
+| 12 | 0.752 | 0.641 | 0.081 | 0.036 |
+
+Standard errors 0.005-0.014. Mean buried surface at alpha = 0 (A^2-like units): own form
+276, other form 122, random touch 85, burial-optimised 278.
+
+- Other-form contacts beat random touches at 0.64, independent of alpha. The part of rigid
+  shape that predicts an unseen lattice is already present in the near-convex solid;
+  atomic surface detail adds nothing to it.
+- The own-form advantage falls with alpha (0.92 to 0.75) but does not vanish. Alpha closing
+  fills concavities and leaves protruding side chains intact, so it does not remove all of
+  the imprint.
+- Maximal burial is not the rule. Burial-optimised rigid poses bury more than twice what
+  other-form contacts do and outrank 95% of them at every alpha; they also outrank most
+  own-form contacts once detail is removed.
+- Pairs with heavy-atom RMSD <= 0.8 A (33 proteins): other form vs random 0.70-0.72, vs
+  burial-optimised 0.06-0.11. Same pattern.
+
+Limits: pair level only, one pair of forms per protein, buried surface as the entropy proxy,
+decoy optimiser is a short greedy search (stronger search would lower the last two columns).
+
+```
+$P $T/select_monomers.py $D/poly/npz $D/assembly.json $D/polymono/npz
+$P $T/alpha_shape_test.py --poly $D/polymorphs.json --npz $D/polymono/npz --out $D/alpha/s0.json --max-groups 400 --shard 0/2
+$P $T/alpha_shape_test.py --poly $D/polymorphs.json --npz $D/polymono/npz --out $D/alpha/s1.json --max-groups 400 --shard 1/2 --device cuda:1
+$P $T/alpha_shape_summary.py $D/alpha/all.json $D/alpha/s0.json $D/alpha/s1.json
+```

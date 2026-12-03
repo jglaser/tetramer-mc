@@ -305,3 +305,28 @@ bash $T/run_lattice.sh $D $D/lattice/a1p4 1.4 6
 $P $T/lattice_summary.py $D/lattice/a6-result.json $D/lattice/a6/s[0-9]*.json
 $P $T/lattice_summary.py $D/lattice/a1p4-result.json $D/lattice/a1p4/s[0-9]*.json
 ```
+
+## 11. Pair test with a depletant-sized interaction range
+
+An alpha-closed solid with probe radius alpha is the surface seen by a depletant of that
+radius, so section 9 can be read as a depletant-size sweep, except that the interaction range
+was fixed at 2.8 A. `alpha_shape_test.py --depletant` sets the range to 2*alpha. Same 173
+proteins and contacts as section 9.
+
+| alpha (A) | range (A) | own form vs random touch | other form vs random touch | own form vs burial-optimised | other form vs burial-optimised |
+|---:|---:|---:|---:|---:|---:|
+| 1.4 | 2.8 | 0.870 | 0.645 | 0.332 | 0.051 |
+| 3 | 6 | 0.847 | 0.669 | 0.184 | 0.050 |
+| 6 | 12 | 0.775 | 0.661 | 0.081 | 0.037 |
+| 12 | 24 | 0.703 | 0.627 | 0.050 | 0.035 |
+
+Matching the range to the depletant changes nothing: other-form contacts stay at 0.63-0.67
+against random touches and below 95% of overlap-maximising poses at every size. The
+solvent/depletant excluded-volume term alone does not select crystal contacts at any length
+scale tested.
+
+```
+$P $T/alpha_shape_test.py --poly $D/polymorphs.json --npz $D/polymono/npz --out $D/alpha-dep/s0.json --max-groups 400 --shard 0/2 --alphas 1.4,3,6,12 --depletant
+$P $T/alpha_shape_test.py --poly $D/polymorphs.json --npz $D/polymono/npz --out $D/alpha-dep/s1.json --max-groups 400 --shard 1/2 --alphas 1.4,3,6,12 --depletant --device cuda:1
+$P $T/alpha_shape_summary.py $D/alpha-dep/all.json $D/alpha-dep/s0.json $D/alpha-dep/s1.json
+```

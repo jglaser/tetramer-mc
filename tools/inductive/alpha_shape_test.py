@@ -32,10 +32,11 @@ from geom import pose_inverse, random_rotations, rot_angle_deg  # noqa: E402
 
 SHELL = 2.8
 MIN_BURIAL_ATOMISTIC = 40.0
+_shell = [SHELL]       # current interaction range; changed only by --depletant
 
 
-def build_shape(X, R, alpha, h, dev, max_pts=4000, seed=0):
-    pad = alpha + 6.0
+def build_shape(X, R, alpha, h, dev, max_pts=4000, seed=0, pad=None):
+    pad = alpha + 6.0 if pad is None else pad
     lo = X.min(0) - pad
     n = np.ceil((X.max(0) + pad - lo) / h).astype(int) + 1
     ax = [lo[k] + h * np.arange(n[k]) for k in range(3)]
@@ -76,7 +77,7 @@ def sample(sh, P):
 
 
 def psi(g):
-    return torch.clamp((4.0 / 3.0) * (SHELL - g) / SHELL, 0.0, 1.0)
+    return torch.clamp((4.0 / 3.0) * (_shell[0] - g) / _shell[0], 0.0, 1.0)
 
 
 def score(sh, Rm, t, chunk=600):
@@ -197,6 +198,8 @@ def main():
     ap.add_argument("--rounds", type=int, default=20)
     ap.add_argument("--n-keep", type=int, default=150)
     ap.add_argument("--max-rmsd", type=float, default=2.0)
+    ap.add_argument("--depletant", action="store_true",
+                    help="interaction range 2*alpha (depletant of radius alpha) instead of the fixed 2.8 A")
     ap.add_argument("--device", default="cuda:0")
     a = ap.parse_args()
     dev = torch.device(a.device)
@@ -236,14 +239,15 @@ def main():
             for al in alphas:
                 rng = np.random.default_rng(hash((A, al)) % 2**32)
                 torch.manual_seed(int(rng.integers(1 << 30)))
-                sh = build_shape(XA, RA, al, a.h, dev)
+                _shell[0] = max(SHELL, 2.0 * al) if a.depletant else SHELL
+                sh = build_shape(XA, RA, al, a.h, dev, pad=max(al + 6.0, _shell[0] + 3.0))
                 bs = touch_natives(sh, natA).cpu().numpy()
                 bc = touch_natives(sh, cross).cpu().numpy()
                 hard, rand = make_decoys(sh, natA + cross, rng, a.n_try, a.n_refine, a.rounds, a.n_keep)
                 rows.append(dict(cluster=cluster, A=A, B=B, alpha=al, rmsd=rmsd, n_self=len(bs), n_cross=len(bc),
                                  self_hard=auc(bs, hard), cross_hard=auc(bc, hard), self_rand=auc(bs, rand),
                                  cross_rand=auc(bc, rand), b_self=float(bs.mean()), b_cross=float(bc.mean()),
-                                 b_hard=float(hard.mean()), b_rand=float(rand.mean()), area=sh["area"], volume=sh["volume"]))
+                                 b_hard=float(hard.mean()), b_rand=float(rand.mean()), shell=_shell[0], area=sh["area"], volume=sh["volume"]))
         if (gi + 1) % 5 == 0:
             print(f"{gi + 1}/{len(groups)} proteins", flush=True)
             Path(a.out).write_text(json.dumps(rows))

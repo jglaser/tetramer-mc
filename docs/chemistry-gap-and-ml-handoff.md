@@ -681,3 +681,9 @@ Following the two hydration fixes, all 30 seedless $N = 256$ nucleation runs (`n
    - Formulate the operator parameter discovery as a differentiable or RL-guided policy over the local Hamiltonian parameters, using the fast 3-rule $\mathrm{SE}(3)$ percolation validator (`evaluate_assembly_feasibility`) and short seeded/seedless `morph-mc` trajectories as the reward signal, and inverting the operator to predict crystallization conditions ($\text{salt}, \text{pH}, C_{\text{eff}}, D$) for novel protein shapes.
 3. **Resolving the Remaining Non-Nucleating Systems (`1IO5`, `9RZL`, `1YK4`, `2FBB`, `1RQW`)**:
    - In `1YK4` (`nuc-357`) and `1IO5`/`9RZL` (`nuc-350`/`353`), competing high-burial non-native dimers or subcritical secondary generators stall 3D lattice closure; boosting secondary generator weights along 4-cycle loops or refining Stage-1 surface-prior rotational sampling will bring these remaining 5 structures into full 3D nucleation.
+
+## 10. Leak-free follow-up (2026-12-03)
+
+The universal model of section 9 was audited and found to store per-structure fits for all 30
+structures, held-out ones included; see `docs/crystallization-rules-leak-free.md` (branch
+`inductive-operator`) for the audit, a PDB-scale decoy-free benchmark, and the results.

@@ -249,8 +249,15 @@ def cmd_cross(a):
                 surf = (sA["area"].numpy() > MIN_AREA) & common
                 pa, pb = yA[surf].mean(), yB[surf].mean()
                 both = (yA & yB)[surf].mean()
+                # chance overlap if A- and B-contacts were independent *given* local geometry
+                # (strata: protrusion quintile x exposed-area tertile)
+                pr, ar = sA["feat"][:, 6].numpy()[surf], sA["area"].numpy()[surf]
+                qs = np.searchsorted(np.quantile(pr, [0.2, 0.4, 0.6, 0.8]), pr) * 3 + \
+                    np.searchsorted(np.quantile(ar, [1 / 3, 2 / 3]), ar)
+                exp_geo = sum((qs == q).sum() * yA[surf][qs == q].mean() * yB[surf][qs == q].mean()
+                              for q in np.unique(qs)) / surf.sum()
                 row = dict(A=A, B=B, cluster=g["cluster"], rmsd=rmsd, in_split=in_split, fA=float(pa), fB=float(pb),
-                           overlap=float(both), expected=float(pa * pb),
+                           overlap=float(both), expected=float(pa * pb), expected_given_geometry=float(exp_geo),
                            jaccard=float(both / max((yA | yB)[surf].mean(), 1e-9)),
                            p_B_given_A=float(both / max(pa, 1e-9)))
                 for n, z in scores.items():
@@ -273,6 +280,7 @@ def cmd_cross(a):
     summ = dict(n_pairs=len(rows), n_proteins=len({r["cluster"] for r in rows}),
                 frac_surface_in_contact=per_cluster("fA"), overlap_observed=per_cluster("overlap"),
                 overlap_expected_if_independent=per_cluster("expected"),
+                overlap_expected_given_geometry=per_cluster("expected_given_geometry"),
                 p_atom_in_B_contact_given_in_A_contact=per_cluster("p_B_given_A"),
                 p_atom_in_B_contact_overall=per_cluster("fB"), jaccard=per_cluster("jaccard"), rmsd=per_cluster("rmsd"))
     for n in models:

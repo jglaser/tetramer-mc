@@ -24,9 +24,10 @@ rigid shape and entropy. Sections 13-14: tests on the whole PDB.
 5. Rigid shape does explain the population: dense packing of real protein shapes prefers
    P 21 21 21 and P 21, as observed, and observed lattices are good but not optimal packings
    (section 10).
-6. In their deposited cells, observed lattices return more water-scale excluded volume than
-   about 98% of searched packings, but only with the 0.6-1.9 A of surface overlap that a
-   rigid shape forbids (section 12; the equal-overlap control is pending).
+6. Water-scale many-body depletion ranks the observed lattice better than density does, but
+   does not single it out: with searched packings allowed the same 0.6 A overlap as the
+   deposited own-form lattice, 6.6% of them return more excluded volume at 1.4 A and 20% are
+   denser (section 12).
 7. Across the PDB, a protein's crystal forms do not saturate with the number of studies, and
    which form appears tracks the conditions (section 13).
 8. Polymer-grown forms are denser than salt-grown forms of the same protein by 5 points of
@@ -395,6 +396,32 @@ expected. Full-set numbers pending.
 Machines without the shared filesystem rebuild the inputs with
 `tools/inductive/bootstrap_polymorph_data.sh DATA_DIR PYTHON JOBS` (manifests of PDB ids in
 `tools/inductive/manifests/`; regeneration reproduces the stored coordinates and contacts).
+
+**Equal-overlap control and larger search (lux, 4,096 starts per group, `--soft --fv-eps 0.02`).**
+Searched packings compressed to the overlap of the deposited own-form lattice (0.58 A on
+average), compared with that lattice in its deposited cell:
+
+| depletant radius (A) | 1.4 | 3 | 6 | 12 |
+|---|---:|---:|---:|---:|
+| searched at hard contact with larger gain (the unfair comparison above) | 1.9% | 1.5% | 6.6% | 9.5% |
+| searched at equal overlap with larger gain | 6.6% | 9.7% | 16.7% | 19.4% |
+| own-form lattice beats every searched packing | 0.3% | 1.1% | 0.6% | 0.6% |
+
+At equal overlap 19.6% of searched packings are denser than the deposited cell. So about
+two thirds of the apparent advantage was the overlap. What remains is real: the own-form
+lattice is in the top 7% by water-scale gain against the top 20% by density, i.e. the
+water-scale term discriminates about three times better. It still does not identify the
+lattice, and the own-form case includes the conformer's imprint, so 7% is a lower bound on
+the competition a truly independent shape would face. The control was not run for the other
+form, whose 1.9 A overlap is mismatch, not softness.
+
+Free volume on the full set (accepted fraction of rigid moves after 2% expansion): relaxed
+own-form lattice 0.15, other form 0.23, searched packings 0.37 (median); 79% and 69% of
+searched packings have more free volume, and 19-21% beat the relaxed observed lattice on
+both water-scale gain and free volume. Observed lattices are tightly caged, and no weighting
+of depletion gain against free volume selects them at hard contact. The larger search
+reproduces the own-form lattice for 24-28% of conformers (17% with 1,024 starts) and leaves
+every ranking above unchanged within error.
 
 ## 13. Family, not member: three tests on the whole PDB
 

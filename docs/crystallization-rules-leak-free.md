@@ -374,3 +374,78 @@ expected. Full-set numbers pending.
 Machines without the shared filesystem rebuild the inputs with
 `tools/inductive/bootstrap_polymorph_data.sh DATA_DIR PYTHON JOBS` (manifests of PDB ids in
 `tools/inductive/manifests/`; regeneration reproduces the stored coordinates and contacts).
+
+## 13. Family, not member: three tests on the whole PDB
+
+Hypothesis: rigid shape and entropy fix a large, nearly degenerate family of acceptable
+lattices for a protein; the member that nucleates is chosen by weak, condition-dependent
+terms. `pdb_forms.py`, `pdb_forms_analysis.py`, `pdb_forms_robustness.py`; data in
+`/vast/xvg/crystal-inductive/pdbforms`. All X-ray entries at 3.0 A or better with one protein
+entity: 144,888 entries, 56,598 proteins (100% sequence-identity clusters), 78,970 crystal
+forms (same space group, cell within 4% and 3 degrees). A study is a primary citation.
+Precipitant class from the free-text conditions (parsed for 139,564 entries): polymer = PEG
+of 1,000 Da or more at 8% or more, salt = 1 M or more, small PEG, organic, other. Every
+comparison is within one protein.
+
+**Degeneracy.** Forms do not saturate with the number of independent studies.
+
+| studies of the protein | proteins | forms seen | space groups seen | estimated total forms (Chao2) |
+|---|---:|---:|---:|---:|
+| 2 | 5,784 | 1.9 | 1.7 | 2.5 |
+| 5-9 | 1,082 | 3.8 | 2.8 | 7.9 |
+| 10-19 | 359 | 6.4 | 4.0 | 20 |
+| 20-49 | 167 | 11.1 | 5.9 | 39 |
+| 50 or more | 41 | 15.8 | 6.3 | 53 |
+
+For the 208 proteins with 20 or more studies, m random studies find 1.2, 2.5, 4.6, 6.0 and
+8.3 forms for m = 1, 3, 8, 12 and 20. About two thirds of all forms were reported by a
+single study. Cell changes from ligands or dehydration inflate the form count; the
+space-group column is the conservative version and does not saturate either.
+
+**Conditions select.** Two crystals of one protein from different studies share a form:
+
+| pairs | same form |
+|---|---:|
+| same precipitant class | 0.38 |
+| different class | 0.14 |
+| pH within 0.5 | 0.41 |
+| pH differing by 1.5 or more | 0.19 |
+| same class and pH within 0.5 | 0.45 |
+| different class and pH differing by 1.5 or more | 0.12 |
+
+(1,320, 1,654 and 492 proteins; all sign tests p < 1e-10.) Studies are not fully
+independent because laboratories reuse published recipes; that reuse is itself evidence
+that the recipe sets the form. Class alone is a weak predictor: the most common form among
+other studies with the same class is right 46.5% of the time against 44.7% for the most
+common form overall.
+
+**Depletion fingerprint.** Forms grown from polymer are denser than forms of the same
+protein grown from salt.
+
+| solvent fraction, within protein | difference | proteins |
+|---|---:|---:|
+| polymer minus salt | -0.053 [-0.058, -0.048] | 1,678 (denser in polymer for 67%) |
+| same number of chains in the asymmetric unit | -0.054 | 873 |
+| resolution 2.0 A or better | -0.048 | 723 |
+| no non-polymer ligands | -0.041 | 148 |
+| forms defined by space group only | -0.058 | 1,357 |
+| chain under 150 residues / 300 or more | -0.044 / -0.066 | 365 / 542 |
+| polymer minus small PEG | -0.019 | 613 |
+| small PEG minus salt | -0.041 | 226 |
+
+- Dose response within the polymer class: -0.0020 [-0.0023, -0.0016] solvent fraction per
+  percent PEG (3,662 proteins). No dependence on PEG molecular weight (+0.004 per decade,
+  interval includes zero) and none on salt molarity within the salt class.
+- The same form grown both ways has the same cell volume (-0.2%, 330 forms, not
+  significant). The effect is selection among lattices, not compression of one lattice.
+- This is what an excluded polymer does: its osmotic pressure rewards lattices with less
+  volume per molecule, in proportion to concentration and, in the semidilute regime,
+  independent of chain length, and more strongly for larger proteins. Salt enters the
+  crystal and exerts no such pressure. The bias is worth roughly half a kT per molecule
+  (assuming about 0.5 MPa for 20% PEG, a figure quoted from memory, and the observed 5,000
+  A^3 volume difference for a 20 kDa protein): small, but enough to choose among
+  near-degenerate lattices and multiplied by the size of a nucleus.
+
+Not yet excluded: polymer and salt screens differ in pH and additives, which could
+contribute; the parser assigns "other" to 28% of entries; reported conditions are often
+incomplete.

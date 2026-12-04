@@ -25,6 +25,9 @@ def main():
         keep = np.array(x["phi"]) <= PHI_MAX
         x["phi"] = np.array(x["phi"])[keep]
         x["dep"] = np.array(x["dep"])[:, keep]
+        if "dep_soft" in x:
+            x["dep_soft"] = np.array(x["dep_soft"])[:, keep]
+            x["phi_soft"] = np.array(x["phi_soft"])[keep]
     conf = defaultdict(dict)
     for x in rows:
         if len(x["phi"]) >= 20:
@@ -51,6 +54,14 @@ def main():
                     st[f"searched packings with larger gain than {state}, same group"].append((cl, float((same > v).mean())))
                     st[f"searched packings with larger gain than {state}, any group"].append((cl, float((pool > v).mean())))
                     st[f"{state} beats every searched packing, any group"].append((cl, float((pool > v).sum() == 0)))
+                if tag == "self" and all("dep_soft" in per[s] for s in per):
+                    v = o["dep"]["deposited"][k]
+                    pool = np.concatenate([per[s]["dep_soft"][k] for s in per])
+                    pphi = np.concatenate([per[s]["phi_soft"] for s in per])
+                    st["equal overlap allowed: searched packings with larger gain than deposited, any group"].append((cl, float((pool > v).mean())))
+                    st["equal overlap allowed: searched packings denser than deposited, any group"].append((cl, float((pphi > o["phi_deposited"]).mean())))
+                    st["equal overlap allowed: deposited beats every searched packing"].append((cl, float((pool > v).sum() == 0)))
+                    st["overlap allowed (A)"].append((cl, per[o["sg"]]["soft_tol"]))
                 best = {s: float(per[s]["dep"][k].max()) for s in per}
                 st["group with the largest gain is the observed group"].append((cl, float(max(best, key=best.get) == o["sg"])))
                 st["observed group is P 21 21 21"].append((cl, float(o["sg"] == "P 21 21 21")))

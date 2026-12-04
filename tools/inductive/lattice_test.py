@@ -138,15 +138,15 @@ def evaluate(grp, sh, L, ang, R0, f0, K, chunk=128):
     return {k: torch.cat([o[k] for o in out]) for k in out[0]}
 
 
-def repair(grp, sh, L, ang, R0, f0, K, lo=0.8, hi=1.6, iters=12):
+def repair(grp, sh, L, ang, R0, f0, K, lo=0.8, hi=1.6, iters=12, tol=0.0):
     """Smallest uniform cell scale with no overlap (fractional position and orientation fixed)."""
     P = len(L)
     lo_t = torch.full((P,), lo, device=L.device)
     hi_t = torch.full((P,), hi, device=L.device)
-    ok_hi = evaluate(grp, sh, L * hi, ang, R0, f0, K)["gap"] >= 0
+    ok_hi = evaluate(grp, sh, L * hi, ang, R0, f0, K)["gap"] >= -tol
     for _ in range(iters):
         mid = 0.5 * (lo_t + hi_t)
-        ok = evaluate(grp, sh, L * mid[:, None], ang, R0, f0, K)["gap"] >= 0
+        ok = evaluate(grp, sh, L * mid[:, None], ang, R0, f0, K)["gap"] >= -tol
         hi_t = torch.where(ok, mid, hi_t)
         lo_t = torch.where(ok, lo_t, mid)
     return hi_t, ok_hi
@@ -340,6 +340,8 @@ def main():
     ap.add_argument("--beta", type=float, default=0.0, help="weight of buried surface in the objective (0 = density only)")
     ap.add_argument("--max-rmsd", type=float, default=2.0)
     ap.add_argument("--radii", default="", help="comma-separated depletant radii for the many-body depletion gain")
+    ap.add_argument("--soft", action="store_true",
+                    help="also evaluate searched packings compressed to the overlap of the deposited own-form lattice")
     ap.add_argument("--fv-eps", type=float, default=0.0, help="linear expansion for the cell-model free volume (0 = skip)")
     ap.add_argument("--fv-n", type=int, default=128, help="searched packings per group that get a free volume")
     ap.add_argument("--fv-moves", type=int, default=1024)
@@ -454,6 +456,15 @@ def main():
                     dp = depletion(grp, sh, Lo * s[:, None], ango, Ro, fo, radii, u_dec)[keep]
                     row["radii"] = radii
                     row["dep"] = [pack(dp[:, k]) for k in range(len(radii))]
+                    if a.soft and "self" in obs:
+                        # same packings, allowed the overlap the own-form lattice has in its deposited cell
+                        tol = float(min(1.5, max(0.0, -obs["self"]["asis_gap"])))
+                        ss, oks = repair(grp, sh, Lo, ango, Ro, fo, a.k_eval, lo=0.7, tol=tol)
+                        ss = torch.where(oks, ss, s)
+                        dps = depletion(grp, sh, Lo * ss[:, None], ango, Ro, fo, radii, u_dec)[keep]
+                        row["soft_tol"] = tol
+                        row["phi_soft"] = pack((r["phi"] * (s / ss).cpu().numpy() ** 3)[keep])
+                        row["dep_soft"] = [pack(dps[:, k]) for k in range(len(radii))]
                 if moves is not None:
                     sel = torch.tensor(np.nonzero(keep)[0][: a.fv_n], device=dev)     # first fv_n kept packings
                     row["fv"] = pack(free_volume(grp, sh, (Lo * s[:, None])[sel], ango[sel], Ro[sel], fo[sel], 16, moves, a.fv_eps))

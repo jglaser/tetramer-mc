@@ -601,3 +601,40 @@ were not compared, and 87% of decoy cells are also matched by some packing. Part
 enrichment may be generic (dense packings and real cells both have to be commensurate with
 the molecule's dimensions). P 1 cells are compared without reduction. This run has one
 more conformer than the two before it (346 against 345); not investigated.
+
+## 16. Side-chain entropy frozen by a contact
+
+`sidechain_entropy.py`, `sidechain_entropy_matched.py` (348 conformers, 175 proteins; 1,291
+own-form contacts, 569 other-form contacts transferred onto the conformer, 55,680
+burial-refined and 13,920 random rigid decoys). Estimate per pose: S = sum over residues of
+s(type) * min(1, side-chain burial / 3), with s the number of side-chain dihedrals, or T*dS
+of freezing in kcal/mol (Doig-Sternberg-style scale, values quoted from memory, unverified),
+or dihedrals weighted by how unpacked the side chain is in the monomer. This is an upper
+bound: it assumes every buried side chain freezes completely.
+
+Size. An other-form contact (burial 104) would freeze 21 dihedrals, about 13 kcal/mol; an
+own-form contact (burial 183) 28 dihedrals, about 18 kcal/mol. About 55% of burial is on
+side-chain atoms and 25% on Lys/Arg/Glu/Gln/Met side chains, for every kind of pose.
+
+Selection, at matched burial (decoys of the same conformer within 15%; real minus decoy):
+
+| | own form | other form (imprint-free) |
+|---|---:|---:|
+| frozen dihedrals, vs burial-refined decoys | -2.6 [-3.4, -1.8] | -1.4 [-2.6, -0.1] |
+| T*dS (kcal/mol), vs burial-refined decoys | -1.6 [-2.1, -1.1] | -0.9 [-1.6, -0.2] |
+| decoys freezing more than the real contact | 0.59 | 0.55 |
+| T*dS (kcal/mol), vs random touches | -1.1 [-1.8, -0.4] | -0.0 [-0.7, +0.6] |
+| random touches freezing more | 0.59 | 0.50 |
+
+- The cost is large in absolute terms but nearly proportional to burial, so it rescales
+  burial and barely re-ranks poses.
+- Real contacts freeze about 6% less than burial-refined decoys of the same size, and the
+  same as random touches of the same size. Burial refinement drifts slightly onto flexible
+  side chains; real contacts do not avoid them.
+- Unmatched comparisons mislead: S per unit burial falls with interface size, so B - lambda*S
+  at large lambda just ranks small interfaces first (other-form AUROC 0.26 -> 0.65 is this
+  artifact; S per unit burial alone gives 0.45).
+
+So this static estimate does not supply the missing term that suppresses large-interface
+poses. Limit: it cannot see whether side chains really freeze; the direct measurement is
+side-chain order (B-factors, missing atoms) at contacts versus the free surface.

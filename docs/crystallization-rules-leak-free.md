@@ -449,3 +449,15 @@ protein grown from salt.
 Not yet excluded: polymer and salt screens differ in pH and additives, which could
 contribute; the parser assigns "other" to 28% of entries; reported conditions are often
 incomplete.
+
+**How strong is the polymer bias?** `pdb_forms_response.py`. If the forms of a protein were
+drawn with weight exp(-Pi V / kT) per molecule on top of the spread seen among its salt-grown
+forms, linear response would give a shift of -Pi Var(V) / kT. For the 339 proteins with two or
+more salt-grown forms and a polymer-grown form (relative spread of volume per chain among
+salt forms 19%, Pi about 0.7 MPa from an empirical PEG fit quoted from memory), that
+prediction is -168,000 A^3 per chain against an observed -10,300 A^3: the observed shift is
+6% [4%, 12%] of it. The polymer pressure is therefore a modest bias, not the dominant
+selector. Either the polymer is far from fully excluded (chains enter solvent channels wider
+than their blob size), or, more likely, the spread among forms reflects other
+condition-dependent terms much larger than kT and is not a thermal ensemble. Both readings
+agree with the hypothesis that conditions as a whole, not one entropic term, pick the member.

@@ -536,3 +536,10 @@ for salt-grown forms (481). The signs are those expected from screening, but nei
 differs from zero and the largest effect allowed is about 0.3 points of solvent content
 per unit of typical variation. Electrostatics shows up in which contacts form (salt
 bridges, like-charge pairs), not in how dense the lattice is.
+
+**Reading the condition back from the lattice.** `condition_readback.py`. Given the
+polymer-grown and the salt-grown form of one protein in random order (495 pairs, 344
+proteins, cross-validated by protein), a linear model says which is which with accuracy
+0.67 from solvent content alone, 0.65 from the contact features without density, and 0.73
+from both. The contact chemistry therefore carries information about the condition that is
+independent of density.

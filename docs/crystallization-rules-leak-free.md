@@ -570,3 +570,34 @@ proteins, cross-validated by protein), a linear model says which is which with a
 0.67 from solvent content alone, 0.65 from the contact features without density, and 0.73
 from both. The contact chemistry therefore carries information about the condition that is
 independent of density.
+
+## 15. Do the better searched lattices exist? Match against all known forms
+
+`known_forms_match.py`, `lattice_test.py --save-cells` (lux, 4,096 starts per group, alpha
+1.4, 346 conformers). The 175 test proteins have 2,132 known one-chain crystal forms in the
+PDB (`manifests/known_forms.json`). A searched packing matches a known form if the space
+group is the same and the cell has the same shape (axis lengths over the cube root of the
+volume within 5%, angles within 4 degrees). "Other" forms were never used in any test here
+(332 forms, 77 proteins). Decoys are known forms of unrelated proteins (21,362 tests).
+
+| known form | share of all searched packings with its cell shape | share of the densest 10% | ratio |
+|---|---:|---:|---:|
+| own (339) | 0.43% | 0.50% | 1.2 |
+| pair (339) | 0.44% | 0.53% | 1.2 |
+| other, never used (332) | 0.35% | 0.62% +- 0.08% | 1.8 |
+| decoy, other proteins | 0.32% | 0.24% +- 0.00% | 0.75 |
+
+- Among the densest tenth of searched packings, the cell shapes of the protein's own known
+  forms are 2.1 to 2.6 times as frequent as those of unrelated proteins; among all searched
+  packings only 1.1 to 1.4 times. Dense packing moves toward the cells the protein really
+  adopts and away from those it does not.
+- When a known form is matched, 8% of searched packings are denser than the best match
+  (11% for decoys) and 6-7% have a larger water-scale gain (7% for decoys).
+- So some of the "better" lattices are real: the hard-shape family overlaps the set of
+  lattices the protein assembles into, including forms not used to build the test.
+
+Limits. Cell shape and space group are necessary, not sufficient: orientation and contacts
+were not compared, and 87% of decoy cells are also matched by some packing. Part of the
+enrichment may be generic (dense packings and real cells both have to be commensurate with
+the molecule's dimensions). P 1 cells are compared without reduction. This run has one
+more conformer than the two before it (346 against 345); not investigated.

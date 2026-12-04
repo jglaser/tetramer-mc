@@ -461,3 +461,49 @@ selector. Either the polymer is far from fully excluded (chains enter solvent ch
 than their blob size), or, more likely, the spread among forms reflects other
 condition-dependent terms much larger than kT and is not a thermal ensemble. Both readings
 agree with the hypothesis that conditions as a whole, not one entropic term, pick the member.
+
+## 14. How conditions choose: contacts of polymer-grown and salt-grown forms
+
+`condition_contacts.py` (data in `/vast/xvg/crystal-inductive/condcontacts`). 344 proteins
+with a polymer-grown and a salt-grown form, each with one chain in the asymmetric unit and
+resolution 2.5 A or better (844 structures). Crystal contacts are heavy-atom pairs within
+4 A between symmetry mates. Differences are polymer minus salt within protein, 95% bootstrap
+intervals.
+
+| per protein | polymer | salt | difference |
+|---|---:|---:|---:|
+| solvent fraction | 0.457 | 0.518 | -0.062 [-0.074, -0.049] |
+| neighbouring molecules | 5.03 | 4.81 | +0.22 [+0.02, +0.41] |
+| contact atoms per 100 atoms | 8.48 | 9.30 | -0.82 [-1.23, -0.38] |
+| atom pairs within 4 A per 100 atoms | 8.95 | 9.91 | -0.96 [-1.45, -0.46] |
+| carbon/sulfur share of contact atoms | 0.590 | 0.604 | -0.014 [-0.019, -0.009] |
+| apolar-apolar share of contact pairs | 0.241 | 0.259 | -0.018 [-0.026, -0.010] |
+| salt bridges per 100 residues | 2.26 | 2.04 | +0.22 [-0.01, +0.45] |
+| like-charge pairs per 100 residues | 0.86 | 1.06 | -0.20 [-0.38, -0.03] |
+
+Residues over-represented in contacts of one class relative to the other (log2, intervals
+excluding zero): Asp +0.15 and Lys +0.15 in polymer; Phe -0.22, Val -0.18, Ile -0.15,
+Leu -0.09 (i.e. in salt). pH and net charge do not differ between the classes.
+
+- Polymer-grown lattices are denser but touch less: more neighbours, fewer atoms in direct
+  contact. The compaction acts at the scale of the lattice, not of the atomic interface, as
+  expected from the pressure of an excluded polymer.
+- Salt-grown lattices are looser but their contacts are more intimate and more apolar, with
+  fewer salt bridges and more like-charge pairs: salting-out plus charge screening.
+- So the two kinds of condition select lattices by different physics, and "geometric
+  complementarity" means different things in each: lattice-scale packing under polymer,
+  atom-scale apolar fit under salt.
+
+**Link to the hard-shape search** (`lattice_by_condition.py`, alpha 1.4 run of section 12,
+own-form lattices, conformers labelled by the condition class of their entry):
+
+| fraction of searched packings that are | polymer-grown (112 proteins) | salt-grown (51) | difference |
+|---|---:|---:|---:|
+| denser than the relaxed observed lattice | 0.30 | 0.44 | -0.14 [-0.23, -0.05] |
+| denser than the deposited cell | 0.09 | 0.14 | -0.05 [-0.12, +0.01] |
+| larger 1.4 A depletion gain than deposited | 0.021 | 0.014 | +0.006 [-0.004, +0.016] |
+
+Polymer-grown lattices sit nearer the dense end of the rigid-shape family than salt-grown
+ones, as the depletion picture predicts; the water-scale gain does not depend on class.
+This comparison is across proteins (ranks are normalised within each protein) and the
+salt group is small.

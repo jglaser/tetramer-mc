@@ -330,3 +330,47 @@ $P $T/alpha_shape_test.py --poly $D/polymorphs.json --npz $D/polymono/npz --out 
 $P $T/alpha_shape_test.py --poly $D/polymorphs.json --npz $D/polymono/npz --out $D/alpha-dep/s1.json --max-groups 400 --shard 1/2 --alphas 1.4,3,6,12 --depletant --device cuda:1
 $P $T/alpha_shape_summary.py $D/alpha-dep/all.json $D/alpha-dep/s0.json $D/alpha-dep/s1.json
 ```
+
+## 12. Many-body depletion at the lattice level
+
+Depletion is not pairwise: in a lattice the exclusion shells of several neighbours overlap,
+and a large depletant is shut out of the crystal altogether. `lattice_test.py --radii`
+measures, for each lattice and depletant radius r, the fraction of an isolated molecule's
+excluded volume that the crystal returns to the depletant, from the depletant-accessible
+volume of the whole cell (all multiple overlaps included). Shape: alpha 1.4 solid. 175
+proteins, 345 conformers, 1,024 searched packings per group
+(`$D/lattice/a1p4d`, `depletion_summary.py`).
+
+| depletant radius (A) | 1.4 | 3 | 6 | 12 |
+|---|---:|---:|---:|---:|
+| correlation of gain with packing fraction, searched packings | 0.27 | 0.81 | 0.97 | 0.97 |
+| own form, deposited cell: searched packings with larger gain | 1.8% | 1.4% | 6.6% | 9.5% |
+| other form, deposited cell: searched packings with larger gain | 2.0% | 2.3% | 8.0% | 10.9% |
+| own form, relaxed to hard contact: searched with larger gain | 31% | 24% | 30% | 33% |
+| other form, relaxed to hard contact: searched with larger gain | 40% | 36% | 43% | 45% |
+| group with the largest gain is the observed group (own / other) | 11% / 9% | 21% / 23% | 20% / 25% | 20% / 25% |
+
+- For depletants of 6 A and above the many-body gain is packing fraction under another name
+  (the depletant cannot enter the crystal), so section 10 already covers that regime.
+- At water and small-cosolute scale (1.4-3 A) it is a different quantity, and there the
+  observed lattices in their deposited cells are exceptional: fewer than 2.5% of searched
+  packings return more excluded volume, for the own form and the other form alike.
+- That advantage is not available to a rigid hard shape. The deposited lattices overlap the
+  solid by 0.6 A (own form) and 1.9 A (other form); once pushed to hard contact they fall to
+  the 24-40% range. So real lattices reach an unusually large solvent-entropy gain by sub-A
+  to A-scale mutual adaptation of the surfaces.
+- The comparison in the deposited cell is not yet fair to the searched packings, which were
+  held at hard contact. `--soft` re-evaluates them at the overlap of the deposited own-form
+  lattice; on one protein (lysozyme) the own-form lattice stays in the top 2% at 1.4 A and
+  the top 10% at 3 A. The full-set control, with a four-times larger search and the
+  cell-model free volume (`--fv-eps`), is running on the MI355X nodes of lux.
+
+Free volume (`--fv-eps 0.02`): fraction of rigid moves of one molecule (translation up to
+3 A, libration up to 10 degrees, neighbours fixed) that stay overlap-free after a 2% linear
+expansion from contact. Among searched packings it falls with packing fraction and with the
+number of contacts (correlation about -0.6 on lysozyme), so it opposes the depletion term as
+expected. Full-set numbers pending.
+
+Machines without the shared filesystem rebuild the inputs with
+`tools/inductive/bootstrap_polymorph_data.sh DATA_DIR PYTHON JOBS` (manifests of PDB ids in
+`tools/inductive/manifests/`; regeneration reproduces the stored coordinates and contacts).

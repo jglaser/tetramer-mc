@@ -340,6 +340,7 @@ def main():
     ap.add_argument("--beta", type=float, default=0.0, help="weight of buried surface in the objective (0 = density only)")
     ap.add_argument("--max-rmsd", type=float, default=2.0)
     ap.add_argument("--radii", default="", help="comma-separated depletant radii for the many-body depletion gain")
+    ap.add_argument("--save-cells", action="store_true", help="store the unit cell of every searched packing")
     ap.add_argument("--soft", action="store_true",
                     help="also evaluate searched packings compressed to the overlap of the deposited own-form lattice")
     ap.add_argument("--fv-eps", type=float, default=0.0, help="linear expansion for the cell-model free volume (0 = skip)")
@@ -452,6 +453,10 @@ def main():
                 for k in ("phi", "burial", "n_contact", "rank", "cosets"):
                     row[k] = pack(r[k][keep])
                 row["n_valid"] = int(keep.sum())
+                if a.save_cells:
+                    Lc, ac = project(Lo * s[:, None], ango, grp.system)
+                    cells = torch.cat([Lc, torch.rad2deg(ac)], 1).cpu().numpy()[keep]
+                    row["cells"] = [[round(float(v), 2) for v in c] for c in cells]
                 if radii:
                     dp = depletion(grp, sh, Lo * s[:, None], ango, Ro, fo, radii, u_dec)[keep]
                     row["radii"] = radii

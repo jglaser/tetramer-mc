@@ -6,17 +6,38 @@ This note follows section 9 of `chemistry-gap-and-ml-handoff.md`.
 
 ## Summary
 
+Sections 1-7: audit of the shipped model and the leak-free benchmark. Sections 8-12: tests of
+rigid shape and entropy. Sections 13-14: tests on the whole PDB.
+
 1. `chemistry-model-universal.json` does not generalise. It is a lookup table of
-   per-structure embeddings, each fitted to that structure's own crystal contacts,
-   including the 12 "held-out" structures. With a structure's entry removed, native contacts
-   turn repulsive and nothing assembles in `morph-mc`.
-2. Rigid monomers taken from a crystal carry that crystal's lattice in their side-chain
-   conformations. A contact from another crystal form of the same protein, rebuilt with rigid
-   copies, keeps a median 39% of its interface. Pose-level benchmarks and rigid-body
-   simulations built on crystal conformations therefore measure this imprint.
-3. Tested without decoys on 1,745 monomeric proteins and 176 proteins with two or more
-   crystal forms, the transferable rule is geometric: crystal contacts form on protruding
-   surface. Chemical identity adds about 0.01 AUROC.
+   per-structure embeddings fitted to each structure's own contacts (section 1).
+2. Rigid monomers taken from a crystal carry that crystal's lattice in their side chains.
+   A contact from another form of the same protein, rebuilt rigidly, keeps a median 39% of
+   its interface (section 4).
+3. What transfers across proteins and crystal forms at the atomic level is geometric:
+   contacts form on protruding surface; atom identity adds about 0.01 AUROC (section 5).
+4. Rigid shape with an entropy-like score does not select the crystal. At the pair level,
+   overlap-maximising poses outrank 95% of true contacts at every shape resolution and
+   depletant size (sections 9, 11). At the lattice level, denser packings than the observed
+   one are common, and neither density, many-body depletion, cell-model free volume nor any
+   combination of them picks it (sections 10, 12).
+5. Rigid shape does explain the population: dense packing of real protein shapes prefers
+   P 21 21 21 and P 21, as observed, and observed lattices are good but not optimal packings
+   (section 10).
+6. In their deposited cells, observed lattices return more water-scale excluded volume than
+   about 98% of searched packings, but only with the 0.6-1.9 A of surface overlap that a
+   rigid shape forbids (section 12; the equal-overlap control is pending).
+7. Across the PDB, a protein's crystal forms do not saturate with the number of studies, and
+   which form appears tracks the conditions (section 13).
+8. Polymer-grown forms are denser than salt-grown forms of the same protein by 5 points of
+   solvent content, with the dose response of an excluded polymer; salt-grown forms have
+   more intimate, more apolar contacts, fewer salt bridges and more like-charge pairs
+   (sections 13, 14). Net charge at the crystallisation pH has no detectable effect on
+   density (section 13).
+
+Working picture: rigid shape and entropy define a large, nearly degenerate family of
+acceptable lattices; solution conditions choose the member, by lattice-scale compaction
+under polymer and by atom-scale apolar contact under salt.
 
 ## 1. Audit of the universal model
 
@@ -507,3 +528,11 @@ Polymer-grown lattices sit nearer the dense end of the rigid-shape family than s
 ones, as the depletion picture predicts; the water-scale gain does not depend on class.
 This comparison is across proteins (ranks are normalised within each protein) and the
 salt group is small.
+
+**Net charge.** `pdb_forms_charge.py`. Within one protein, solvent fraction against the
+absolute net charge per 100 residues at the crystallisation pH: slope +0.0009
+[-0.0005, +0.0021] for polymer-grown forms (2,245 proteins), -0.0028 [-0.0069, +0.0011]
+for salt-grown forms (481). The signs are those expected from screening, but neither
+differs from zero and the largest effect allowed is about 0.3 points of solvent content
+per unit of typical variation. Electrostatics shows up in which contacts form (salt
+bridges, like-charge pairs), not in how dense the lattice is.

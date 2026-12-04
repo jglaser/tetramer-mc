@@ -60,6 +60,41 @@ def main():
                 t = by_protein(v)
                 out[str(r)][tag][name] = t
                 print(f"    {name:66s} {fmt(t)}")
+    if any("fv" in x for x in rows):
+        k14 = int(np.argmin(np.abs(np.array(radii) - 1.4)))
+        print(f"\n=== cell-model free volume (translation + libration), with depletion gain at {radii[k14]} A ===")
+        out["free_volume"] = {}
+
+        def nondominated(g, f, g0, f0):
+            return float(((g > g0) & (f > f0)).sum() == 0)
+
+        for tag in ("self", "cross"):
+            st = defaultdict(list)
+            for (cl, A, B), per in conf.items():
+                o = next(iter(per.values())).get(tag)
+                if not o or not o.get("fv") or o["sg"] not in per or "fv" not in per[o["sg"]]:
+                    continue
+                fs = {s: np.array(per[s]["fv"]) for s in per if "fv" in per[s]}
+                gs = {s: per[s]["dep"][k14][: len(fs[s])] for s in fs}
+                ps = {s: per[s]["phi"][: len(fs[s])] for s in fs}
+                same_f, pool_f, pool_g = fs[o["sg"]], np.concatenate(list(fs.values())), np.concatenate(list(gs.values()))
+                st["searched packings: median accepted fraction"].append((cl, float(np.median(pool_f))))
+                st["searched packings: correlation of free volume with packing fraction"].append((cl, float(np.corrcoef(pool_f, np.concatenate(list(ps.values())))[0, 1])))
+                for state in ("expanded", "relaxed"):
+                    v, g = o["fv"][state], o["dep"][state][k14]
+                    st[f"accepted fraction, {state}"].append((cl, v))
+                    st[f"searched packings with more free volume than {state}, same group"].append((cl, float((same_f > v).mean())))
+                    st[f"searched packings with more free volume than {state}, any group"].append((cl, float((pool_f > v).mean())))
+                    st[f"searched packings beating {state} on both gain and free volume"].append((cl, float(((pool_g > g) & (pool_f > v)).mean())))
+                    st[f"{state} is non-dominated (no searched packing beats it on both)"].append((cl, nondominated(pool_g, pool_f, g, v)))
+                idx = np.random.default_rng(0).choice(len(pool_f), min(200, len(pool_f)), replace=False)
+                st["baseline: a searched packing is non-dominated"].append((cl, float(np.mean([nondominated(pool_g, pool_f, pool_g[i], pool_f[i]) for i in idx]))))
+            out["free_volume"][tag] = {}
+            print(f"  -- observed lattice: {tag} --")
+            for name, v in st.items():
+                t = by_protein(v)
+                out["free_volume"][tag][name] = t
+                print(f"    {name:72s} {fmt(t)}")
     Path(sys.argv[1]).write_text(json.dumps(out, indent=1))
 
 

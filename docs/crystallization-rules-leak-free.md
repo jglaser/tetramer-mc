@@ -1479,3 +1479,35 @@ to -12.02 for B versus -4.48 to -4.04 for D. The 2-3 contact bin still
 supplied over 99% of attraction for both relaxed fits on this transfer.
 Total B3* is unresolved: minimum wedge ESS 1.02 for B and 1.19 for D.
 Better discrimination is not evidence of crystal stability or nucleation.
+
+### Seeded transfer pilot
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+"$P" tools/inductive/seeded_mc.py "$D" "$PWD/target/release/morph-mc" \
+  "$M/geometry-generators-1.json" "$M/seeded-geometry-1" \
+  geometry-D1 geometry-B1 geometry-A1 geometry-C1 --jobs 8
+```
+
+Use the relaxed target lattice only to initialize and score a 32-body
+fragment, not as an input to the Hamiltonian. Release all 256 bodies or
+pin the fragment and leave 224 mobile in the same volume (2.8 mM total).
+One run per condition, RNG seed 1, 5,000 sweeps, sampling every 100.
+For released fragments count original edges still in atomic contact
+(4 A cutoff) within 4 A and 25 degrees of the initial relative pose.
+For pinned fragments count distinct mobile bodies contacting the seed;
+registration additionally requires matching an adjacent lattice site
+within the same tolerances and contacting an expected seed neighbor.
+
+| Transfer | Initial edges | Retained at 100, A/B/C/D | Mean attached to pinned seed, A/B/C/D |
+|---|---:|---:|---:|
+| 4ZC3 to 2CMP | 61 | 3/3/2/2 | 3.54/4.94/3.68/4.64 |
+| 2CMP to 4ZC3 | 42 | 1/3/2/2 | 5.38/5.40/5.80/6.20 |
+| 7BAF to 7BAE | 70 | 4/4/4/3 | 3.60/3.66/6.98/5.32 |
+| 7BAE to 7BAF | 59 | 3/4/5/4 | 8.12/4.92/7.02/6.08 |
+
+No original registered edge remained at sweep 5,000 in any released
+run. No registered recruit appeared in any of the 800 post-initialization
+pinned snapshots used for the means. These are correlated snapshots,
+not independent trials. This tests finite fragments under docking and
+reinsertion moves, not physical kinetics or bulk phase equilibrium.

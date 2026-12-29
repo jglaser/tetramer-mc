@@ -15,6 +15,7 @@ from generator_test import connectivity, diagnostic  # noqa: E402
 from relax_lattice import neighbors, relax, strains  # noqa: E402
 from relaxed_data import features  # noqa: E402
 from relaxed_eval import compare  # noqa: E402
+from seeded_mc import measure, pose  # noqa: E402
 from thermo_data import (  # noqa: E402
     assembly_counts,
     auxiliary_entries,
@@ -24,6 +25,43 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_pinned_growth_requires_contact_and_registration(self):
+        seed = dict(
+            poses=[pose(np.zeros(3), np.eye(3))],
+            edges=[],
+            sites=[dict(**pose(np.array([3.8, 0, 0]), np.eye(3)), neighbors=[0])],
+        )
+
+        def observe(distance, angle):
+            mobile = pose(
+                np.array([distance, 0, 0]),
+                Rotation.from_euler("z", angle, degrees=True).as_matrix(),
+            )
+            frame = dict(sweep=1, poses=seed["poses"] + [mobile])
+            return measure(frame, seed, np.zeros((1, 3)), np.array([1.7]), True)
+
+        self.assertEqual(observe(3.8, 10)["matches"], [(1, 0)])
+        self.assertEqual(observe(3.8, 45)["attached"], 1)
+        self.assertFalse(observe(3.8, 45)["matches"])
+        self.assertFalse(observe(4.1, 0)["matches"])
+
+    def test_released_contact_is_invariant_to_whole_seed_motion(self):
+        x = np.array([3.8, 0.0, 0.0])
+        seed = dict(
+            poses=[pose(np.zeros(3), np.eye(3)), pose(x, np.eye(3))], edges=[(0, 1)]
+        )
+        r = Rotation.from_euler("z", 90, degrees=True).as_matrix()
+        frame = dict(sweep=10, poses=[pose(x, r), pose(x + r @ x, r)])
+        self.assertEqual(
+            measure(frame, seed, np.zeros((1, 3)), np.array([1.7]), False)["retained"],
+            1,
+        )
+        frame["poses"][1] = pose(x + r @ x, np.eye(3))
+        self.assertEqual(
+            measure(frame, seed, np.zeros((1, 3)), np.array([1.7]), False)["retained"],
+            0,
+        )
+
     def test_relaxed_features_use_both_arms_and_reject_overlaps(self):
         import gemmi
 

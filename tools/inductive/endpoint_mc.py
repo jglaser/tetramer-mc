@@ -193,7 +193,7 @@ def snapshot(poses, xyz, weights, model=None, geometry=None):
     return energy, edges, order(positions, rot, edges)
 
 
-def command(args, out, model):
+def command(args, out, model, *, seed_count=0):
     monomer = out / "shape.json"
     cmd = [
         str(args.binary),
@@ -201,7 +201,7 @@ def command(args, out, model):
         "--shape",
         str(monomer),
         "--seed-count",
-        "0",
+        str(seed_count),
         "--free-bodies",
         str(args.bodies),
         "--concentration-um",

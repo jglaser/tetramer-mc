@@ -13,6 +13,8 @@ import interface_mixture as joint  # noqa: E402
 from importance_b2 import mixture  # noqa: E402
 from generator_test import connectivity, diagnostic  # noqa: E402
 from relax_lattice import neighbors, relax, strains  # noqa: E402
+from relaxed_data import features  # noqa: E402
+from relaxed_eval import compare  # noqa: E402
 from thermo_data import (  # noqa: E402
     assembly_counts,
     auxiliary_entries,
@@ -22,6 +24,37 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_relaxed_features_use_both_arms_and_reject_overlaps(self):
+        import gemmi
+
+        def crystal(side):
+            return features(
+                gemmi.find_spacegroup_by_name("P 1"),
+                np.eye(3) * side,
+                np.zeros(3),
+                np.zeros((1, 3)),
+                np.array([1.7]),
+                [("ALA", 1, "CA")],
+            )
+
+        counts, angles, patches, ops = crystal(3.8)
+        self.assertEqual(len(set(ops)), 6)
+        self.assertEqual(patches.shape, (15, 8))
+        self.assertEqual(np.count_nonzero(angles == 0), 3)
+        np.testing.assert_array_equal(counts.sum(1), np.ones(6))
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            crystal(3.3)
+        with self.assertRaisesRegex(ValueError, "disconnected"):
+            crystal(4.1)
+
+    def test_extent_matching_excludes_unsupported_bins(self):
+        native = np.array([[1, 0], [0, 16]])
+        other = np.array([[1, 0], [0, 1], [0, 2]])
+        metrics = compare(native, other, np.tile([1.0, 0.0], 6))
+        self.assertAlmostEqual(metrics["supported"], 0.5)
+        self.assertAlmostEqual(metrics["matched_auc"], 0.75)
+        self.assertAlmostEqual(metrics["localization_volume"], 1 / 3)
+
     def test_strain_basis_preserves_space_group(self):
         import gemmi
 

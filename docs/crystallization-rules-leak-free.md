@@ -1402,3 +1402,80 @@ original MC target classifier (4 A, 25 degrees). For 7BAF to 7BAE the
 matching subset has rank zero: preserving generating operations need not
 preserve the exact binding poses. Feasibility alone says nothing about
 competition with non-native contacts or stability of a growing nucleus.
+
+### Matched refits with globally relaxed training crystals
+
+Use the original 244-monomer pool shared by the two sampling methods.
+Prepare training and evaluation separately. Use the float32 monomer
+coordinates/radii used to hydrate MC shapes, promoted to double before
+relaxation. Require a connected constrained solution (no dilation fallback).
+Use all directed 4 A interfaces, including inverse neighbors but counting
+an involution only once. Build junctions from every pair of simultaneous
+arms. The relaxed ranking normalization uses the resulting atom-pair count.
+The controls use the previous deposited ranking features and independent
+arm retraction. This tests the whole geometry pipeline, not just the
+optimizer: the relaxed inputs also correct fragmented contact labels.
+
+```bash
+D=/vast/xvg/crystal-inductive
+M="$D/mc"
+P=/vast/xvg/venvs/crystal-ml/bin/python
+export OPENBLAS_NUM_THREADS=1
+"$P" tools/inductive/relaxed_data.py "$D" "$D/data/relaxed-train-1" --jobs 10
+"$P" tools/inductive/relaxed_data.py "$D" "$D/data/relaxed-test-1" --test --jobs 4
+common=(--training-geometry "$D/data/thermo-1" --matched-panel "$D/data/relaxed-train-1" --mixture)
+uniform=(--fixed-pooling .001 --reuse-banks "$M/mixture-expanded-1")
+importance=(--importance-fit "$M/mixture-expanded-1/fit.json" --reuse-banks "$M/mixture-importance-2")
+fit=("$P" tools/inductive/thermo_fit.py "$D" "$PWD/target/release")
+"${fit[@]}" "$M/geometry-A1" "${common[@]}" "${uniform[@]}"
+"${fit[@]}" "$M/geometry-B1" "${common[@]}" "${uniform[@]}" --relaxed
+"${fit[@]}" "$M/geometry-C1" "${common[@]}" "${importance[@]}"
+"${fit[@]}" "$M/geometry-D1" "${common[@]}" "${importance[@]}" --relaxed
+"$P" tools/inductive/relaxed_eval.py "$D" "$PWD/target/release" \
+  "$D/data/relaxed-test-1" "$M/geometry-eval-1.json" geometry-{A,B,C,D}1 --jobs 6
+"$P" tools/inductive/generator_test.py "$D" "$M/geometry-generators-1.json" \
+  geometry-{A,B,C,D}1 --relax --transfers-only
+```
+
+545/633 training structures relaxed, leaving 292 training pairs in 195
+clusters. The geometry intersection was 227 monomers in 127 clusters,
+454 recipe banks and 227 junction examples in every arm. Preserve the
+original seed indices, alternate recipe metadata, frozen proposals and
+0.001 pooling. Ranking is evaluated both on the original 97 test pairs
+(59 clusters) and on 78 connected relaxed pairs (45 clusters).
+
+| Arm | Deposited accuracy | Relaxed accuracy | Both recipes correct (relaxed) | Native AUC | Extent-matched AUC | Effective volume | Single-contact share |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A uniform, original | 58.5% | 46.9% | 19/78 | .596 | .462 | 34.8% | 45.1% |
+| B uniform, relaxed | 62.2% | 63.8% | 38/78 | .770 | .537 | 15.3% | 3.6% |
+| C importance, original | 58.7% | 47.1% | 24/78 | .543 | .480 | 32.3% | 52.3% |
+| D importance, relaxed | 64.2% | 62.5% | 34/78 | .726 | .555 | 16.1% | 4.5% |
+
+Relaxed accuracy gains B-A and D-C: +16.9 and +15.4 percentage points
+(paired cluster bootstrap 95% intervals +6.0 to +27.7 and +5.2 to +25.9,
+10,000 draws, seed 123). The deposited intervals both include zero.
+Repeated use of this panel for model development makes these exploratory.
+Native AUC compares relaxed contacts on 121 held-out biological monomers
+against fresh uniform contacts (60,000 proposals per monomer, ties half).
+Matching on the six extent bins covers 68.2% of native arms; three
+monomers had no supported arms. Effective volume is mean(f+)^2/mean(f+^2)
+over random contacts. Single-contact share is the fraction of positive
+Mayer mass in the first bin. Average per structure then per cluster.
+
+| Transfer | A strength | B strength | C strength | D strength | B2* A / B / C / D |
+|---|---:|---:|---:|---:|---:|
+| 4ZC3 to 2CMP | 2.13 | -0.22 | 2.22 | 0.06 | -2.85 / -2.94 / -2.77 / -3.33 |
+| 2CMP to 4ZC3 | 0.06 | 3.80 | 0.12 | 2.76 | -2.55 / -2.59 / -2.63 / -2.60 |
+| 7BAF to 7BAE | 2.78 | 1.22 | 3.03 | 0.90 | -3.97 / -12.88 / -3.98 / -4.14 |
+| 7BAE to 7BAF | 3.36 | 4.00 | 3.21 | 2.92 | -2.39 / -2.43 / -2.41 / -2.41 |
+
+Strength is the weakest pair score (-beta U) needed for full connectivity.
+Across the held-out monomers, the cluster-mean fraction with fully attractive
+networks fell from 91.8% to 89.2% (uniform) and 97.4% to 86.8% (importance).
+On 7BAF to 7BAE, a separate check using `importance_b2.discover` on
+`mixture-expanded-dock-1/7BAF-to-7BAE/1` and `estimate` with each fitted
+model (six blocks of 60,000, seeds 81000-81005) confirmed B2* of -14.01
+to -12.02 for B versus -4.48 to -4.04 for D. The 2-3 contact bin still
+supplied over 99% of attraction for both relaxed fits on this transfer.
+Total B3* is unresolved: minimum wedge ESS 1.02 for B and 1.19 for D.
+Better discrimination is not evidence of crystal stability or nucleation.

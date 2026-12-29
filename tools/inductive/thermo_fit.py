@@ -177,7 +177,32 @@ def main():
         type=float,
         help="reuse a training-selected chemistry penalty",
     )
+    ap.add_argument(
+        "--matched-panel",
+        type=Path,
+        help="restrict training to connected structures in relaxed_data.py output",
+    )
+    ap.add_argument(
+        "--relaxed",
+        action="store_true",
+        help="use the matched panel's globally relaxed positives and rankings",
+    )
+    ap.add_argument(
+        "--reuse-banks",
+        type=Path,
+        help="reuse pair draws from the original matched-panel fit",
+    )
     args = ap.parse_args()
+    if args.relaxed and not args.matched_panel:
+        ap.error("--relaxed requires --matched-panel")
+    if args.matched_panel and (
+        not args.mixture or not args.training_geometry or args.pool_chemistry
+    ):
+        ap.error(
+            "--matched-panel requires --mixture --training-geometry and fixed pooling"
+        )
+    if args.reuse_banks and not args.matched_panel:
+        ap.error("--reuse-banks requires --matched-panel")
     if args.fixed_pooling is not None and (
         not args.mixture
         or args.importance_fit
@@ -206,6 +231,7 @@ def main():
         ((geometry or args.root / "data") / "assembly.json").read_text()
     )
     pairs, entries, groups, held = split(args.root)
+    original_pairs = pairs
     train = ~np.isin(groups, list(held))
     auxiliary = {}
     if geometry and (geometry / "unpaired.json").exists():
@@ -247,6 +273,15 @@ def main():
         raise ValueError("no eligible training geometry")
     types = ["+", "-", "C", "N", "O", "P", "Se"]
     dim = 2 * len(types) + int(not args.mayer)
+    seed_ids = {
+        pid: i
+        for i, pid in enumerate(
+            sorted(
+                (pid for members in selected.values() for pid in members),
+                key=auxiliary.__contains__,
+            )
+        )
+    }
     if args.mixture:
         dim = 2 * len(types) * (len(types) + 1)
         if args.importance_fit:
@@ -263,7 +298,63 @@ def main():
                 raise ValueError("importance fit must match training panel and holdout")
             discovery = np.array(prior["mined"])
             fixed_pooling = prior["pooling_cv"]["best_mixture"]
-        rows = mixture.interfaces(entries, contacts, types)
+        if args.reuse_banks:
+            cached = json.loads((args.reuse_banks / "args.json").read_text())
+            old = json.loads((args.reuse_banks / "fit.json").read_text())
+            if (
+                not old["mixture"]
+                or old["types"] != types
+                or old["held"] != sorted(held)
+                or old["train"] != selected
+                or cached["samples"] != args.samples
+                or cached.get("importance_fit")
+                != (str(args.importance_fit) if args.importance_fit else None)
+            ):
+                raise ValueError("incompatible saved training banks")
+        if args.matched_panel:
+            panel = json.loads((args.matched_panel / "panel.json").read_text())
+            if (
+                panel["test"]
+                or panel["types"] != types
+                or panel["held"] != sorted(held)
+                or set(panel["records"])
+                != {pid for pid, r in entries.items() if r["c30"] not in held}
+                or auxiliary
+            ):
+                raise ValueError("incompatible training relaxation panel")
+            valid = {pid for pid, v in panel["records"].items() if v}
+            selected = {
+                k: [pid for pid in ids if pid in valid]
+                for k, ids in selected.items()
+                if valid.intersection(ids)
+            }
+            pairs = [
+                (a, b)
+                for a, b in pairs
+                if a["c30"] in held or {a["id"], b["id"]} <= valid
+            ]
+            groups = np.array([a["c30"] for a, b in pairs])
+            train = ~np.isin(groups, list(held))
+            if not selected or not train.any():
+                raise ValueError("empty matched panel")
+        if args.relaxed:
+            rows = mixture.interfaces(
+                {k: v for k, v in entries.items() if v["c30"] in held}, contacts, types
+            )
+            for pid in valid:
+                with np.load(args.matched_panel / f"{pid}.npz") as data:
+                    rows[pid] = data["counts"]
+            pairs = [
+                (
+                    dict(a, n_pairs=rows[a["id"]].sum()),
+                    dict(b, n_pairs=rows[b["id"]].sum()),
+                )
+                if use
+                else (a, b)
+                for (a, b), use in zip(pairs, train, strict=True)
+            ]
+        else:
+            rows = mixture.interfaces(entries, contacts, types)
     elif args.mayer:
         rows = mayer.interfaces(entries, contacts, types)
     else:
@@ -310,10 +401,12 @@ def main():
         )
         return shape, cond
 
-    def training(item):
-        i, pid = item
-        folder = args.out / "train" / pid
-        shape, cond = prepare(folder, pid, pid, start)
+    def positives(pid, shape):
+        if args.relaxed:
+            with np.load(args.matched_panel / f"{pid}.npz") as data:
+                return data["counts"], list(
+                    zip(data["angles"], data["patches"], strict=True)
+                )
         rows = []
         native = observed(train_npz / f"{pid}.npz", shape, rows)
         kinds = np.array(
@@ -335,11 +428,35 @@ def main():
                 np.add.at(row, kinds[atoms] + (d.data > 3.5), 1)
             if not args.mayer:
                 row[-1] = 1
+        return positive, native
+
+    def training(item):
+        _, pid = item
+        i = seed_ids[pid]
+        folder = args.out / "train" / pid
+        shape, cond = prepare(folder, pid, pid, start)
+        positive, native = positives(pid, shape)
         if pid not in auxiliary:
             other = next(
-                r for a, b in pairs for s, r in ((a, b), (b, a)) if s["id"] == pid
+                r
+                for a, b in original_pairs
+                for s, r in ((a, b), (b, a))
+                if s["id"] == pid
             )
             alt = np.array(recipe(other))
+        if args.reuse_banks:
+            prior_dir = args.reuse_banks / "train" / pid
+            if (folder / "shape.json").read_bytes() != (
+                prior_dir / "shape.json"
+            ).read_bytes():
+                raise ValueError(f"cached shape mismatch for {pid}")
+            with np.load(prior_dir / "interfaces.npz") as data:
+                x, excluded = data["counts"], float(data["excluded"])
+                extra = (data["importance"],) if args.importance_fit else ()
+                return (
+                    (cond, x, excluded, positive, *extra),
+                    (alt, x, excluded, [], *extra),
+                ), native
         if args.importance_fit:
             coeff = mixture.coefficients(discovery, np.stack([cond, alt])).T
             x, excluded, importance = training_bank(
@@ -417,8 +534,8 @@ def main():
 
     with ThreadPoolExecutor(args.jobs) as pool:
         # Append new structures so the original uniform draws retain their seeds.
-        ids = [pid for members in selected.values() for pid in members]
-        items = list(enumerate(sorted(ids, key=auxiliary.__contains__)))
+        included = {pid for ids in selected.values() for pid in ids}
+        items = list(enumerate(pid for pid in seed_ids if pid in included))
         paired, native = zip(*pool.map(training, items))
         shape_groups = [shapes[pid]["c30"] for _, pid in items]
         sizes = np.array([len(pair) for pair in paired])
@@ -505,7 +622,7 @@ def main():
             bank = sample(
                 args,
                 folder,
-                11000 + i,
+                11000 + seed_ids[pid],
                 args.samples,
                 args.triples,
                 True,
@@ -580,6 +697,9 @@ def main():
             ),
         )
         if args.mixture:
+            if args.matched_panel:
+                fit["relaxed"] = args.relaxed
+                fit["training_pairs"] = int(train.sum())
             if auxiliary:
                 fit["unpaired"] = [pid for _, pid in items if pid in auxiliary]
             if args.fixed_pooling is not None:

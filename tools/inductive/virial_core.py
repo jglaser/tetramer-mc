@@ -2,6 +2,14 @@
 import numpy as np
 
 
+def mayer_energy(f):
+    return (-np.log((1.0 + f)))
+
+
+def interface_weight(total, count):
+    return ((1.0 + total) / (1.0 + count))
+
+
 def reduced_b2(mayer_sum, excluded):
     return (1.0 - (mayer_sum / excluded))
 

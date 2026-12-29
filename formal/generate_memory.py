@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parent
 modules = {
     "Memory": "total intensity countDelta slotDelta logRatio probability",
     "Physics": (
-        "atomEnergy capped binPosition junction wedge haar floorDensity markDensity "
+        "atomEnergy capped mayerEnergy interfaceWeight binPosition junction wedge haar floorDensity markDensity "
         "mixtureLog componentLog bond dockWeight translationLimit inSupport mixtureBranch"
     ),
 }

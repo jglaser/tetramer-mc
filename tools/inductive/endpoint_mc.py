@@ -16,6 +16,7 @@ from scipy.sparse.csgraph import connected_components
 
 from condition_contacts import POS, NEG
 from paired_rank import recipe
+from virial_core import interface_weight, mayer_energy
 
 
 def export_model(fit, fold, condition, scale):
@@ -129,8 +130,8 @@ def snapshot(poses, xyz, weights, model=None, geometry=None):
         patches = [[] for _ in poses]
     edges = set()
     energy = 0.0
-    for i, j in cKDTree(positions).query_pairs(
-        2 * np.linalg.norm(xyz, axis=1).max() + 4
+    for i, j in sorted(
+        cKDTree(positions).query_pairs(2 * np.linalg.norm(xyz, axis=1).max() + 4)
     ):
         d = trees[i].sparse_distance_matrix(trees[j], 4.0, output_type="coo_matrix")
         if d.nnz:
@@ -142,20 +143,50 @@ def snapshot(poses, xyz, weights, model=None, geometry=None):
                 patches[i].append(a)
                 patches[j].append(b)
             shell = (d.data > 3.5).astype(int)
-            raw = float((weights[d.row, shell] + weights[d.col, shell]).sum())
+            if model.get("interface_weights"):
+                from interface_mixture import histogram
+
+                counts = histogram(
+                    d.row,
+                    d.col,
+                    weights[d.row],
+                    weights[d.col],
+                    shell,
+                    len(model["endpoint_weights"]),
+                )
+                table = model["interface_weights"][min(5, int(d.nnz).bit_length() - 1)]
+                raw = -np.log(interface_weight(counts @ table, d.nnz))
+            else:
+                raw = float((weights[d.row, shell] + weights[d.col, shell]).sum())
+            if model.get("endpoint_mayer") and not model.get("interface_weights"):
+                raw = mayer_energy(raw)
             energy += float(np.clip(raw + model.get("endpoint_offset", 0.0), -cap, cap))
     if wedge:
         for i, p in enumerate(positions):
-            nb = [a + b - i for a, b in edges if i in (a, b)]
+            nb = sorted(a + b - i for a, b in edges if i in (a, b))
             if len(nb) < 2:
                 continue
             u = positions[nb] - p
             u /= np.linalg.norm(u, axis=1)[:, None]
             cos = (u @ u.T)[np.triu_indices(len(nb), 1)]
+            if model.get("endpoint_mayer_wedge"):
+                bins = np.clip(
+                    ((cos + 1) * len(wedge) / 2).astype(int), 0, len(wedge) - 1
+                )
+                factors = np.array(wedge)[bins]
+                if geometry is not None:
+                    factors += (
+                        np.array(
+                            [junction(a, b) for a, b in combinations(patches[i], 2)]
+                        )
+                        @ model["endpoint_orientation"]
+                    )
+                energy += mayer_energy(factors).sum()
+                continue
             energy += float(
                 np.histogram(cos.clip(-1, 1), len(wedge), (-1, 1))[0] @ wedge
             )
-    if geometry is not None:
+    if geometry is not None and not model.get("endpoint_mayer_wedge"):
         for neighbors in patches:
             for a, b in combinations(neighbors, 2):
                 energy += junction(a, b) @ model["endpoint_orientation"]
@@ -213,6 +244,11 @@ def analyze(out):
                 for r, _, a in shape["atom_names"]
             ]
         )
+        if model.get("interface_weights"):
+            types = sorted(model["endpoint_weights"])
+            weights = np.array(
+                [types.index(atom_type(r, a)) for r, _, a in shape["atom_names"]]
+            )
     check = json.loads((out / "final_check.json").read_text())
     np.testing.assert_allclose(
         check["chemistry_cached"], check["chemistry_recomputed"], atol=1e-8

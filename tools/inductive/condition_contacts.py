@@ -57,7 +57,7 @@ def select(forms_dir, out):
     print(len({s["protein"] for s in sel}), "proteins,", len(sel), "entries")
 
 
-def one(args, pair_counts=None):
+def one(args, pair_counts=None, interfaces=None, joint=None):
     import gemmi
     path, pid = args
     try:
@@ -79,7 +79,8 @@ def one(args, pair_counts=None):
         pairs = Counter()
         for c in cs.find_contacts(ns):
             im = st.cell.find_nearest_pbc_image(c.partner1.atom.pos, c.partner2.atom.pos, c.image_idx)
-            images.add((c.image_idx, tuple(im.pbc_shift)))
+            image = (c.image_idx, tuple(im.pbc_shift))
+            images.add(image)
             kinds = []
             for cra in (c.partner1, c.partner2):
                 key = (cra.chain.name, cra.residue.seqid.num, cra.residue.seqid.icode, cra.atom.name)
@@ -87,10 +88,17 @@ def one(args, pair_counts=None):
                 residues[key[:3]] = cra.residue.name
                 ra = (cra.residue.name, cra.atom.name)
                 kinds.append("+" if ra in POS else "-" if ra in NEG else "C" if cra.atom.element.name in ("C", "S") else "P")
-            if pair_counts is not None:
+            if pair_counts is not None or interfaces is not None or joint is not None:
                 types = [kind if kind != "P" else cra.atom.element.name
                          for kind, cra in zip(kinds, (c.partner1, c.partner2))]
-                pair_counts[(int(c.dist > 3.5), *sorted(types))] += 1
+                if joint is not None:
+                    joint[image].append((c.partner1.atom.serial, c.partner2.atom.serial,
+                                         *types, int(c.dist > 3.5)))
+                key = (int(c.dist > 3.5), *sorted(types))
+                if pair_counts is not None:
+                    pair_counts[key] += 1
+                if interfaces is not None:
+                    interfaces[image][key] += 1
             k = "".join(sorted(kinds))
             pairs[k] += 1
             if k in ("PP", "+P", "-P", "+-") and c.dist <= 3.5:

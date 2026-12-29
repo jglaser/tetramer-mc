@@ -20,7 +20,7 @@ def bins(cos):
     return np.clip(((cos + 1) * N_BINS / 2).astype(int), 0, N_BINS - 1)
 
 
-def observed(path, shape):
+def observed(path, shape, contact_rows=None):
     """Use only training crystal operators; remove hard overlaps along each arm."""
     x = np.array([a["center"] for a in shape["atoms"]])
     radii = np.array([a["radius"] for a in shape["atoms"]])
@@ -52,6 +52,8 @@ def observed(path, shape):
                     continue
                 patch, _ = interface(x, y, normals, normals @ rot.T, roles, pairs)
                 arms.append((arm, u, patch))
+                if contact_rows is not None:
+                    contact_rows.append(pairs)
     return [(bins(a[1] @ b[1]), junction(a[2], b[2])) for a, b in combinations(arms, 2)]
 
 

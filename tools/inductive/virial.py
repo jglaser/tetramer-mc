@@ -12,7 +12,7 @@ from scipy.optimize import brentq
 from scipy.spatial import cKDTree
 
 from endpoint_mc import export_model, load_monomer, run
-from virial_core import mayer_triangle, reduced_b2, reduced_b3, triplet
+from virial_core import mayer_energy, mayer_triangle, reduced_b2, reduced_b3, triplet
 
 
 N_BINS = 8
@@ -40,7 +40,7 @@ def native_hist(path):
     return h / h.sum()
 
 
-def sample(args, directory, seed, n, triples, orientation=False):
+def sample(args, directory, seed, n, triples, orientation=False, pair_basis=False):
     output = subprocess.check_output(
         [
             args.bin / "endpoint-virial",
@@ -53,6 +53,7 @@ def sample(args, directory, seed, n, triples, orientation=False):
             "--triples",
             str(triples),
             *(["--orientation"] if orientation else []),
+            *(["--pair-basis"] if pair_basis else []),
         ]
     )
     return {k: np.asarray(v) for k, v in json.loads(output).items()}
@@ -101,7 +102,7 @@ def learn(examples):
     return w + np.log(ref @ np.exp(-w) / ref.sum())
 
 
-def virials(bank, offset, cap, wedge, orientation=None):
+def virials(bank, offset, cap, wedge, orientation=None, mayer_wedge=False):
     """Return B2/B2hard and B3/B2hard^2, including the irreducible triplet part."""
     counts = bank["counts"]
     ratios = counts[:, 1] / counts[:, 0]
@@ -126,6 +127,8 @@ def virials(bank, offset, cap, wedge, orientation=None):
             angles = wedge[bins]
             if orientation is not None:
                 angles += (bank["features"] @ orientation).T
+            if mayer_wedge:
+                angles = mayer_energy(angles)
             # Sum over three choices of center. Closed triangles occur in all
             # three integrals; open wedges occur in just one.
             triangle = kind == 1

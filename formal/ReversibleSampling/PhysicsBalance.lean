@@ -1,10 +1,71 @@
 import ReversibleSampling.FkClusterMove
 import ReversibleSampling.PhysicsCore
+import Mathlib.Analysis.Calculus.Deriv.Mul
+import Mathlib.Analysis.Calculus.Deriv.Add
 
 /-! Identities for the real interpretation of the generated scalar kernels.
 Geometry, random draws, and continuous measure normalizations are inputs. -/
 
 namespace ReversibleSampling.PhysicsCore
+
+theorem interface_positive (total count : ℝ) (ht : 0 ≤ total) (hc : 0 ≤ count) :
+    0 < interfaceWeight 1 total count := by
+  unfold interfaceWeight
+  positivity
+
+theorem interface_mayer (total count : ℝ) (hc : 0 ≤ count) :
+    interfaceWeight 1 total count - 1 = (total - count) / (1 + count) := by
+  unfold interfaceWeight
+  have h : 0 < 1 + count := by positivity
+  field_simp
+  ring
+
+theorem mayer_weight (f : ℝ) (h : -1 < f) :
+    0 < 1 + f ∧ Real.exp (-mayerEnergy Real.log 1 f) = 1 + f := by
+  have hp : 0 < 1 + f := by linarith
+  exact ⟨hp, by simp [mayerEnergy, Real.exp_log hp]⟩
+
+theorem mayer_sum_valid {ι : Type} (s : Finset ι) (a x : ι → ℝ)
+    (ha : ∀ i, 0 ≤ a i) (hx : ∀ i, 0 ≤ x i) :
+    -1 < ∑ i ∈ s, a i * x i :=
+  lt_of_lt_of_le (by norm_num : (-1 : ℝ) < 0)
+    (Finset.sum_nonneg fun i _ => mul_nonneg (ha i) (hx i))
+
+theorem mayer_signed_valid {ι : Type} (s : Finset ι) (a x bound : ι → ℝ) (base : ℝ)
+    (hx : ∀ i, |x i| ≤ bound i)
+    (hb : (∑ i ∈ s, |a i| * bound i) < 1 + base) :
+    -1 < base + ∑ i ∈ s, a i * x i := by
+  have h : (∑ i ∈ s, -(|a i| * bound i)) ≤ ∑ i ∈ s, a i * x i := by
+    apply Finset.sum_le_sum
+    intro i _
+    have hi := mul_le_mul_of_nonneg_left (hx i) (abs_nonneg (a i))
+    rw [← abs_mul] at hi
+    exact le_trans (neg_le_neg hi) (neg_abs_le _)
+  rw [Finset.sum_neg_distrib] at h
+  linarith
+
+theorem mayer_closed_wedge (a b c : ℝ) (ha : -1 < a) (hb : -1 < b) (hc : -1 < c) :
+    Real.exp (-(mayerEnergy Real.log 1 a + mayerEnergy Real.log 1 b +
+      mayerEnergy Real.log 1 c)) = (1+a)*(1+b)*(1+c) := by
+  rw [neg_add, neg_add, Real.exp_add, Real.exp_add, (mayer_weight a ha).2,
+      (mayer_weight b hb).2, (mayer_weight c hc).2]
+
+theorem mayer_b2_gradient (s d v : ℝ) :
+    HasDerivAt (fun t => reducedB2 1 (s + t*d) v) (-d/v) 0 := by
+  have h : HasDerivAt (fun t => s + t*d) d 0 := by
+    simpa using HasDerivAt.const_add s ((hasDerivAt_id' (0 : ℝ)).mul_const d)
+  simpa [reducedB2, neg_div] using HasDerivAt.const_sub 1 (h.div_const v)
+
+theorem mayer_triangle_cubic (a b c : ℝ) :
+    mayerTriangle 1 (1+a) (1+b) (1+c) = a*b*c := by
+  unfold mayerTriangle
+  ring
+
+theorem mayer_triangle_gradient (a b c x y z : ℝ) :
+    HasDerivAt (fun t => (a+t*x)*(b+t*y)*(c+t*z)) (x*b*c + a*y*c + a*b*z) 0 := by
+  have h (s d : ℝ) : HasDerivAt (fun t => s + t*d) d 0 := by
+    simpa using HasDerivAt.const_add s ((hasDerivAt_id' (0 : ℝ)).mul_const d)
+  simpa [Pi.mul_def, add_mul] using ((h a x).mul (h b y)).mul (h c z)
 
 theorem atom_swap (r split a b c d : ℝ) :
     atomEnergy r split a b c d = atomEnergy r split c d a b := by

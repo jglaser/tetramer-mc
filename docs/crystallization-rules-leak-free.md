@@ -926,3 +926,263 @@ for arm in orientation-long-1 orientation-dock-1 selective-local-1 selective-doc
   $P "$M" status --out-root "$D/$arm"
 done
 ```
+
+## 23. Training-time virial constraints without clipping
+
+`thermo_fit.py` fits one set of coefficients, not a scale or offset per test
+protein. Hold out the first GroupKFold split and both pilot clusters (59 total).
+The ranking data span 242 training clusters. For 40 with eligible monomer
+coordinates, use one shape per cluster and both recipes of its observed pair
+for B2. A first exploratory run (`thermo-1`) used 31 polymer and 9 salt
+recipes and unnormalized lattice scores. After inspecting those results we
+changed both recipe balance and score normalization; `thermo-2` is exploratory,
+not an untouched test. The source conformations can still carry lattice imprint.
+
+Fit two-shell endpoint weights and a body-contact intercept, each linear in
+`recipe`. Divide lattice energy differences by the square root of the combined
+atom-contact count for the ranking loss only. Penalize the squared log ratio
+of the contact partition sum to that required for B2* = -1.5. Then re-fit
+against the 32 lowest-energy poses per fixed training bank at each optimizer
+step, contrasting retracted crystal interfaces under their observed recipe.
+This mines random poses, not MC trajectories. Freeze pairs and fit angle bins
+and orientation features by density ratio with a soft penalty outside
+[-1, 1] for B3*. Both virial targets are priors, not measurements.
+Inference uses no cap, added contact reward, or test-shape calibration.
+
+```bash
+D=/vast/xvg/crystal-inductive
+P=/vast/xvg/venvs/crystal-ml/bin/python
+export OPENBLAS_NUM_THREADS=1
+cargo build --release --locked --bin endpoint-virial --bin morph-mc
+$P tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$D/mc/thermo-2"
+$P tools/inductive/orientation_mc.py launch --binary "$PWD/target/release/morph-mc" \
+  --pilot "$D/mc/thermo-2" --out-root "$D/mc/thermo-dock-2" --dock --sweeps 5000 --wait
+```
+
+Use fresh output paths. `fit.json` records shared parameters and splits.
+`results.json` contains recipe projections and four independent blocks per
+direction (two pools of 150k draws and 30k triples per stratum per block).
+
+| Source to recipe | B2* +/- SE | B3* +/- SE |
+|---|---:|---:|
+| 4ZC3 to 2CMP | -2.60 +/- 0.02 | 0.89 +/- 0.19 |
+| 2CMP to 4ZC3 | -2.49 +/- 0.02 | 0.69 +/- 0.29 |
+| 7BAF to 7BAE | -2.07 +/- 0.02 | 0.53 +/- 0.17 |
+| 7BAE to 7BAF | -2.33 +/- 0.02 | 0.68 +/- 0.21 |
+
+Cluster-mean ranking accuracy falls from 71.0% (ranking alone) to 62.0%
+(B2 prior) to 58.7% (mining); these are pair scores, not full crystal
+free energies. The learned intercept is -3.40 to -3.12 kT. Removing it
+for diagnosis only on block 0 gives B2* of 0.97-1.00. Single atom-pair
+interfaces carry 36.5-44.7% of positive Mayer weight with the intercept.
+Thus training found a generic attraction, not strong evidence of specificity.
+Across the four short runs, none of 2,945 sampled contacts matched a target
+pose. This is a smoke run, not a nucleation-rate measurement.
+
+## 24. Refit without the molecular contact well
+
+Repeat section 23 with `--no-intercept` on `thermo_fit.py`, replacing
+`thermo-2` with `thermo-no-intercept-1` and `thermo-dock-2` with
+`thermo-no-intercept-dock-1`. This fixes all five body-contact coefficients
+at zero throughout optimization, not just at export. The 4 A contact
+criterion, two atom shells, training split, random banks and MC seeds are
+unchanged. Refit the junction model against the new pair distribution.
+Ranking accuracy is 66.7% (control), 56.3% (B2), 54.4% (mining).
+
+| Transfer | B2* block range | Minimum random / MC pair energy (kT) | Max repeat |
+|---|---:|---:|---:|
+| 4ZC3 to 2CMP | -4.28 to -1.01 | -11.69 / -29.36 | 8 |
+| 2CMP to 4ZC3 | -12.22 to -1.29 | -13.12 / -28.42 | 10 |
+| 7BAF to 7BAE | +0.90 to +0.91 | -5.24 / -5.86 | 1 |
+| 7BAE to 7BAF | +0.46 to +0.47 | -8.81 / -14.50 | 1 |
+
+Do not interpret the first two virial estimates as converged. In one
+2CMP-to-4ZC3 block a single pose carries 66% of contact Boltzmann weight;
+B3* ranges from -63 to +27 across blocks. The 5,000-sweep runs find much
+deeper interfaces than the random banks. None of 1,177 sampled contacts
+matches either reference. At the final snapshot 10 of 13 contacts matching
+the two most repeated motifs are isolated dimers, not a growing lattice.
+The pair model can still reward a large interface additively; the junction
+term cannot penalize an isolated dimer. These are exploratory diagnostics,
+not a nucleation test or an unbiased MC estimate of B2.
+
+## 25. Learn Mayer weights, not additive contact energies
+
+`--mayer` replaces the energy sum by `f = x @ a`, where `x` counts both
+atom endpoints by type and shell and `a = 5 softplus(W recipe)` is shared.
+The factor 5 sets the initial coefficient scale, not a post-fit adjustment.
+Hard overlaps have `f=-1`, noncontacts `f=0`. On allowed interfaces the
+energy is `-log(1+f)` **once per molecular pair**, including in the ranking
+loss, which now groups deposited contacts by crystal image. No offset, cap,
+or calibration on a test protein. This first basis can only attract.
+
+The Rust sampler probes the production shell kernel with unit coefficients.
+Each `train/<id>/moments.npz` stores a reduced contact integral vector `I`
+and a reduced triangle tensor `T`, including the hard core as coordinate 0.
+For `u=(1,a)`, `B2*=1-I@a` and `B3_pair*=T[u,u,u]`. The polynomial
+dependence on coefficients is exact; the geometric moments are numerical
+estimates. Differentiate all three tensor slots since the two random pools
+need not have equal stratum counts. The trainer checks against direct
+reweighting on the same draws before fitting junctions.
+
+`--mayer-wedge` also fits signed `g` on angle bins and oriented patches.
+The angle-dependent baseline of `1+g` exceeds the sum of absolute feature
+coefficients times their bounds (one except four for skew). Freeze pairs,
+then precompute a linear correction for open wedges and a cubic for closed
+triangles: the latter multiply three factors `1+g`, not `1+sum(g)`.
+Lean proves the scalar weight, positivity given bounds, triangle product
+and derivative identities, not the geometry, quadrature or optimizer.
+
+```bash
+D=/vast/xvg/crystal-inductive
+P=/vast/xvg/venvs/crystal-ml/bin/python
+export OPENBLAS_NUM_THREADS=1
+cargo build --release --locked --bin endpoint-virial --bin morph-mc
+$P tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$D/mc/mayer-3" \
+  --mayer --mayer-wedge
+$P tools/inductive/orientation_mc.py launch --binary "$PWD/target/release/morph-mc" \
+  --pilot "$D/mc/mayer-3" --out-root "$D/mc/mayer-dock-3" --dock --sweeps 5000 --wait
+$P tools/inductive/importance_b2.py target/release/endpoint-virial \
+  "$D/mc/mayer-dock-3" "$D/mc/mayer-3/importance.json"
+```
+
+Use fresh paths. `mayer-2` omitted `--mayer-wedge` (same pairs, energy
+junctions). `importance_b2.py` uses the trajectory only for discovery.
+Freeze a mixture of uniform bounding ball (40%), observed COM contact shell
+(30%) and local translation balls and Haar rotation caps around the 32
+lowest-energy directed observations (30%, 0.5 A and 5 degrees). Score new
+independent draws in Rust. Divide by the full mixture density, including
+overlapping caps, for both contact and excluded integrals. Their ratio is
+not exactly unbiased at finite sample size. No test poses enter training.
+
+| Transfer | B2* +/- SE | Importance B2* | B3* +/- SE |
+|---|---:|---:|---:|
+| 4ZC3 to 2CMP | -2.44 +/- 0.04 | -2.50 | 0.48 +/- 0.17 |
+| 2CMP to 4ZC3 | -2.37 +/- 0.02 | -2.29 | 0.56 +/- 0.27 |
+| 7BAF to 7BAE | -2.17 +/- 0.02 | -2.12 | 0.33 +/- 0.30 |
+| 7BAE to 7BAF | -2.20 +/- 0.02 | -2.24 | 0.45 +/- 0.35 |
+
+Four blocks as in section 23; importance uses four blocks of 30k. Replaying
+the 80 training conditions at seeds `41000+i` and `51000+i` versus `11000+i`
+reduces median absolute B2* change from 1.13 (section 24) to 0.088. Median
+training contact Boltzmann ESS rises from 6.8 to 772. The additive control
+still has unstable importance estimates (2CMP to 4ZC3: -23.2 to -4.1).
+The new model is more reproducible but misses the -1.5 prior and ranks at
+50.8% after mining. The four full Mayer pilots have zero target and one
+source-only contact in 2,960 observations, no repeated motif and a deepest
+sampled pair of -5.55 kT. Stability alone is not interface specificity.
+
+## 26. Positive chemistry-by-extent mixture
+
+Use `--mixture` for signed pair Mayer weights and section 25's signed
+junctions. For each molecular pair with n atom contacts, count unordered
+atom-type pairs by shell and whether either atom participates in another
+contact on that interface. This shared-atom indicator captures local contact
+correlation, not directional bonding. Channel order is
+`4*(hi*(hi+1)/2 + lo) + 2*shell + shared` with sorted type indices.
+Each of six extent bins (1, 2-3, 4-7, 8-15, 16-31, 32+) has its own
+recipe-dependent log factors. With channel counts x and factors h > 0,
+
+```
+exp(-U) = (1 + x @ h) / (1 + n)
+f       = (x / (1 + n)) @ (h - 1)
+```
+
+The background is neutral. No monotonicity, smoothing across sizes,
+fragmentation penalty or target for small-interface attraction. The B2
+moment uses sparse features; with pairs frozen, evaluate the pair triangle
+directly rather than materialize a 673-cubed tensor. The Lean identities
+cover normalization and positivity given nonnegative totals. The host
+assigns atom pairs to channels. Cross-check the training and simulation
+energies on identical draws.
+
+Fit an extent-only control by tying all chemical channels within each bin.
+Both fits freeze the 32 strongest training decoys per shape after the B2
+stage, before the final optimization. `--pool-chemistry` penalizes deviations
+from each bin's mean coefficient, not differences between bins. Choose its
+strength in three training-only cluster folds by ranking log loss plus the
+B2 log-ratio loss. The unpooled pilot (`mixture-2`) overfit sparse channels:
+the 40 training banks had just 44 poses with 16-31 contacts, none with 32+.
+One held-out B2* block was -83.5. The pooled pilot (`mixture-3`) selected
+0.001; mean validation loss 0.7024 versus 0.7044 for extent alone. As the
+same test panel has informed development, these comparisons are exploratory.
+
+```bash
+D=/vast/xvg/crystal-inductive
+P=/vast/xvg/venvs/crystal-ml/bin/python
+export OPENBLAS_NUM_THREADS=1
+cargo build --release --locked --bin endpoint-virial --bin morph-mc
+$P tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$D/mc/mixture-3" \
+  --mixture --pool-chemistry
+$P tools/inductive/orientation_mc.py launch --binary "$PWD/target/release/morph-mc" \
+  --pilot "$D/mc/mixture-3" --out-root "$D/mc/mixture-dock-3" --dock --sweeps 5000 --wait
+$P tools/inductive/importance_b2.py target/release/endpoint-virial \
+  "$D/mc/mixture-dock-3" "$D/mc/mixture-3/importance.json"
+```
+
+Use fresh output paths. On 97 pairs in 59 held-out clusters, both models
+switched winners with recipe on 52 pairs. The mixture was correct under
+both recipes on 34 pairs versus 33 for extent only. Cluster-mean accuracy
+60.4% versus 58.7%; paired cluster bootstrap difference +1.6 percentage
+points (95% interval -3.8 to +6.9). The mixture favored the more coordinated
+form in 75.3% of unequal-neighbor comparisons, versus 98.8% in section 25.
+
+| Transfer | Mean B2* | Dominant extent | Positive Mayer share | Split favored |
+|---|---:|---|---:|---:|
+| 4ZC3 to 2CMP | -3.11 | 2-3 | 99.3% | 30.8% |
+| 2CMP to 4ZC3 | -2.55 | 1 | 83.3% | 72.3% |
+| 7BAF to 7BAE | -4.04 | 2-3 | 97.1% | 29.5% |
+| 7BAE to 7BAF | -2.41 | 1 | 82.3% | 73.7% |
+
+`results.json` stores per-block `extent` counts, energy sums and positive
+Mayer sums. Split preference compares an interface of size n >= 2 with
+two hypothetical halves of the same composition, ignoring entropy; it is
+not a measured fragmentation free energy. B3* remains noisy (e.g. -37.3
+to +3.9 for 4ZC3 to 2CMP). No native contacts or repeated poses in 3,231
+sampled contacts over four 5,000-sweep pilots. The evidence supports recipe
+sensitivity but does not establish chemical specificity or nucleation rates.
+
+### Expanded monomer geometry panel
+
+`thermo_data.py` applies the ranking split before reading biological
+assemblies from local CIFs. Of 633 training structures, 123 failed the
+single-polymer-copy requirement, 91 fell outside 300-2600 heavy atoms,
+and 175 failed quality filters. All 244 eligible structures (132 sequence
+clusters) now contribute geometry, including all 40 original representatives.
+Their processed geometries matched the originals. Divide virial and junction
+weight equally across clusters, then equally within each cluster. The two
+recipe banks per structure reuse the same poses. The ranking set is unchanged
+(378 training pairs in 242 clusters; 97 test pairs in 59 clusters).
+
+```bash
+# With D, P and thread settings as above, use fresh output directories.
+$P tools/inductive/thermo_data.py "$D" "$D/data/thermo-1"
+$P tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$D/mc/mixture-expanded-1" \
+  --mixture --pool-chemistry --training-geometry "$D/data/thermo-1"
+$P tools/inductive/orientation_mc.py launch --binary "$PWD/target/release/morph-mc" \
+  --pilot "$D/mc/mixture-expanded-1" --out-root "$D/mc/mixture-expanded-dock-1" \
+  --dock --sweeps 5000 --wait
+```
+
+Training-only CV again selected 0.001 (loss 0.69636 vs 0.69840 tied).
+The expanded mixture switched winners on 52 pairs and got both recipes
+right on 37, versus 34 switches and 22 correct for expanded extent-only.
+Cluster-mean accuracy was 61.7%, up 1.3 percentage points over the original
+mixture (95% paired cluster bootstrap interval -5.3 to +7.6) and 5.0 over
+expanded extent-only (-2.5 to +12.2; 50,000 resamples, seed 123).
+Held-out log loss was slightly worse than the original (0.667 vs 0.665).
+Preference for more neighbors fell from 75.3% to 71.1%.
+
+| Transfer | Mean B2* (4-block range) | Total B3* range | Min pair / wedge ESS | Dominant extent (% positive Mayer mass) |
+|---|---:|---:|---:|---:|
+| 4ZC3 to 2CMP | -2.92 (-3.00 to -2.87) | -0.92 to 3.78 | 2737 / 154 | 1 (99.6%) |
+| 2CMP to 4ZC3 | -2.51 (-2.56 to -2.46) | 0.51 to 2.50 | 2165 / 70 | 4-7 (71.0%) |
+| 7BAF to 7BAE | -5.78 (-5.96 to -5.60) | -0.90 to 7.67 | 3830 / 89 | 1 (99.3%) |
+| 7BAE to 7BAF | -2.41 (-2.46 to -2.28) | 0.33 to 4.19 | 2562 / 65 | 4-7 (71.2%) |
+
+Of 301,720 sampled training interfaces, only 312 had 16-31 contacts
+and one had 32+. More structures did not resolve sparse sampling of large
+interfaces. Across 44 saved frames from the four pilots, one of 3,527
+contact observations matched the target (2CMP to 4ZC3, final frame).
+None matched the source or formed repeated poses. This isolated match
+does not establish nucleation.

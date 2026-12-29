@@ -177,24 +177,21 @@ pub(crate) unsafe fn l___private_ReversibleSampling_PhysicsCore_0__ReversibleSam
 
 
 #[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, unused_unsafe, clippy::all)]
-pub(crate) unsafe fn l_ReversibleSampling_PhysicsCore_F64_binPosition(mut x_1: f64, mut x_2: f64) -> f64 {
+pub(crate) unsafe fn l_ReversibleSampling_PhysicsCore_F64_mayerEnergy(mut x_1: f64) -> f64 {
 let mut __frame = rt::PanicFrame::new();
+let mut x_2: f64 = 0.0f64;
 let mut x_3: f64 = 0.0f64;
 let mut x_4: f64 = 0.0f64;
 let mut x_5: f64 = 0.0f64;
-let mut x_6: f64 = 0.0f64;
-let mut x_7: f64 = 0.0f64;
-x_3 = l___private_ReversibleSampling_PhysicsCore_0__ReversibleSampling_PhysicsCore_F64_one();
+x_2 = l___private_ReversibleSampling_PhysicsCore_0__ReversibleSampling_PhysicsCore_F64_one();
 rt::check_pending_panic();
-x_4 = l___private_ReversibleSampling_PhysicsCore_0__ReversibleSampling_PhysicsCore_F64_half();
+x_3 = rt::lean_float_add(x_2, x_1);
 rt::check_pending_panic();
-x_5 = rt::lean_float_add(x_1, x_3);
+x_4 = rt::log(x_3);
 rt::check_pending_panic();
-x_6 = rt::lean_float_mul(x_5, x_4);
+x_5 = rt::lean_float_negate(x_4);
 rt::check_pending_panic();
-x_7 = rt::lean_float_mul(x_6, x_2);
-rt::check_pending_panic();
-return x_7;
+return x_5;
 }
 
 #[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, clippy::all)]
@@ -229,6 +226,46 @@ pub(crate) unsafe fn l___private_ReversibleSampling_PhysicsCore_0__ReversibleSam
   if let Some(v) = CELL.with(|c| c.get().copied()) { return v; }
   let v = l___private_ReversibleSampling_PhysicsCore_0__ReversibleSampling_PhysicsCore_F64_one___closed__0_init();
   CELL.with(|c| *c.get_or_init(|| v))
+}
+
+
+#[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, unused_unsafe, clippy::all)]
+pub(crate) unsafe fn l_ReversibleSampling_PhysicsCore_F64_interfaceWeight(mut x_1: f64, mut x_2: f64) -> f64 {
+let mut __frame = rt::PanicFrame::new();
+let mut x_3: f64 = 0.0f64;
+let mut x_4: f64 = 0.0f64;
+let mut x_5: f64 = 0.0f64;
+let mut x_6: f64 = 0.0f64;
+x_3 = l___private_ReversibleSampling_PhysicsCore_0__ReversibleSampling_PhysicsCore_F64_one();
+rt::check_pending_panic();
+x_4 = rt::lean_float_add(x_3, x_1);
+rt::check_pending_panic();
+x_5 = rt::lean_float_add(x_3, x_2);
+rt::check_pending_panic();
+x_6 = rt::lean_float_div(x_4, x_5);
+rt::check_pending_panic();
+return x_6;
+}
+
+#[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, unused_unsafe, clippy::all)]
+pub(crate) unsafe fn l_ReversibleSampling_PhysicsCore_F64_binPosition(mut x_1: f64, mut x_2: f64) -> f64 {
+let mut __frame = rt::PanicFrame::new();
+let mut x_3: f64 = 0.0f64;
+let mut x_4: f64 = 0.0f64;
+let mut x_5: f64 = 0.0f64;
+let mut x_6: f64 = 0.0f64;
+let mut x_7: f64 = 0.0f64;
+x_3 = l___private_ReversibleSampling_PhysicsCore_0__ReversibleSampling_PhysicsCore_F64_one();
+rt::check_pending_panic();
+x_4 = l___private_ReversibleSampling_PhysicsCore_0__ReversibleSampling_PhysicsCore_F64_half();
+rt::check_pending_panic();
+x_5 = rt::lean_float_add(x_1, x_3);
+rt::check_pending_panic();
+x_6 = rt::lean_float_mul(x_5, x_4);
+rt::check_pending_panic();
+x_7 = rt::lean_float_mul(x_6, x_2);
+rt::check_pending_panic();
+return x_7;
 }
 
 #[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, clippy::all)]
@@ -551,7 +588,6 @@ x_9 = rt::lean_float_sub(x_6, x_8);
 rt::check_pending_panic();
 return x_9;
 }
-
 
 #[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, unused_unsafe, clippy::all)]
 pub(crate) unsafe fn l_ReversibleSampling_PhysicsCore_F64_componentLog(mut x_1: f64, mut x_2: f64, mut x_3: f64, mut x_4: f64, mut x_5: f64, mut x_6: f64, mut x_7: f64, mut x_8: f64) -> f64 {
@@ -915,6 +951,29 @@ pub fn capped(energy: f64, offset: f64, cap: f64) -> f64 {
     }
 }
 
+#[doc = "Lean: `ReversibleSampling.PhysicsCore.F64.mayerEnergy : Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
+#[::leanfran::exported("ReversibleSampling.PhysicsCore.F64.mayerEnergy")]
+pub fn mayer_energy(f: f64) -> f64 {
+    unsafe {
+        let mut __frame = rt::PanicFrame::new();
+        let __a0: f64 = f;
+        let __r: f64 = l_ReversibleSampling_PhysicsCore_F64_mayerEnergy(__a0);
+        __r
+    }
+}
+
+#[doc = "Lean: `ReversibleSampling.PhysicsCore.F64.interfaceWeight : Float → Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
+#[::leanfran::exported("ReversibleSampling.PhysicsCore.F64.interfaceWeight")]
+pub fn interface_weight(total: f64, count: f64) -> f64 {
+    unsafe {
+        let mut __frame = rt::PanicFrame::new();
+        let __a0: f64 = total;
+        let __a1: f64 = count;
+        let __r: f64 = l_ReversibleSampling_PhysicsCore_F64_interfaceWeight(__a0, __a1);
+        __r
+    }
+}
+
 #[doc = "Lean: `ReversibleSampling.PhysicsCore.F64.binPosition : Float → Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
 #[::leanfran::exported("ReversibleSampling.PhysicsCore.F64.binPosition")]
 pub fn bin_position(cos: f64, n: f64) -> f64 {
@@ -1138,6 +1197,25 @@ pub mod lean {
             rt::Lean::from_owned(rt::lean_box_float(__r))
         }
     }
+    #[doc = "`mayer_energy` on handles. Lean: `ReversibleSampling.PhysicsCore.F64.mayerEnergy : Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
+    pub fn mayer_energy(f: impl rt::IntoLean<f64>) -> rt::Lean<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(f); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_PhysicsCore_F64_mayerEnergy(__a0);
+            rt::Lean::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`interface_weight` on handles. Lean: `ReversibleSampling.PhysicsCore.F64.interfaceWeight : Float → Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
+    pub fn interface_weight(total: impl rt::IntoLean<f64>, count: impl rt::IntoLean<f64>) -> rt::Lean<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(total); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(count); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_PhysicsCore_F64_interfaceWeight(__a0, __a1);
+            rt::Lean::from_owned(rt::lean_box_float(__r))
+        }
+    }
     #[doc = "`bin_position` on handles. Lean: `ReversibleSampling.PhysicsCore.F64.binPosition : Float → Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
     pub fn bin_position(cos: impl rt::IntoLean<f64>, n: impl rt::IntoLean<f64>) -> rt::Lean<f64> {
         unsafe {
@@ -1330,6 +1408,25 @@ pub mod local {
             let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(offset); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __a2: f64 = { let o = rt::IntoLean::<f64>::into_obj(cap); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __r: f64 = l_ReversibleSampling_PhysicsCore_F64_capped(__a0, __a1, __a2);
+            rt::Local::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`mayer_energy` on handles. Lean: `ReversibleSampling.PhysicsCore.F64.mayerEnergy : Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
+    pub fn mayer_energy(f: impl rt::IntoLean<f64>) -> rt::Local<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(f); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_PhysicsCore_F64_mayerEnergy(__a0);
+            rt::Local::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`interface_weight` on handles. Lean: `ReversibleSampling.PhysicsCore.F64.interfaceWeight : Float → Float → Float` (module `ReversibleSampling.PhysicsCore`)."]
+    pub fn interface_weight(total: impl rt::IntoLean<f64>, count: impl rt::IntoLean<f64>) -> rt::Local<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(total); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(count); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_PhysicsCore_F64_interfaceWeight(__a0, __a1);
             rt::Local::from_owned(rt::lean_box_float(__r))
         }
     }

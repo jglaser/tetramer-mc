@@ -215,7 +215,7 @@ def dedupe_inverse(poses):
     return keep
 
 
-def process_one(args):
+def process_one(args, *, local_cif=None):
     pid, out_dir, n_try, n_hard, n_rand, seed = args
     out = Path(out_dir) / "npz" / f"{pid}.npz"
     if out.exists():
@@ -224,7 +224,7 @@ def process_one(args):
         import gemmi
         from scipy.spatial import cKDTree
 
-        cif = fetch_cif(pid, Path(out_dir) / "cif")
+        cif = local_cif if local_cif is not None else fetch_cif(pid, Path(out_dir) / "cif")
         st = gemmi.read_structure(str(cif))
         X, R, names, info = extract_monomer(st)
         if not (300 <= len(X) <= 2600):

@@ -7,6 +7,18 @@ mod physics;
 use physics::*;
 
 #[test]
+fn mayer_contacts_add_before_conversion_to_energy() {
+    assert_eq!(interface_weight(0., 0.), 1.);
+    assert_eq!(interface_weight(0.5, 2.), 0.5);
+    assert_eq!(interface_weight(7., 3.), 2.);
+    for f in [0., 0.5, 40., 1e8] {
+        let e = mayer_energy(f);
+        assert!(((-e).exp() / (1. + f) - 1.).abs() < 1e-14);
+    }
+    assert!(mayer_energy(40.) > 40. * mayer_energy(1.));
+}
+
+#[test]
 fn docking_and_memory_differ_by_the_conditioning_mass() {
     let base = mixture_log(0.25, 3., 5.);
     for theta in [0., 1e-12, 0.4, 3.1] {

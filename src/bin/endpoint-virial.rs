@@ -24,6 +24,12 @@ struct Args {
     triples: usize,
     #[arg(long)]
     orientation: bool,
+    /// Emit contact counts in sorted endpoint type, then shell order.
+    #[arg(long)]
+    pair_basis: bool,
+    /// Score externally proposed relative poses from stdin instead of sampling.
+    #[arg(long)]
+    score_poses: bool,
 }
 
 fn cosine(a: Vec3, b: Vec3) -> f64 {
@@ -36,6 +42,27 @@ fn main() -> Result<()> {
     let mut model: ChemistryModel = serde_json::from_slice(&fs::read(args.model)?)?;
     ensure!(model.endpoint_cap == 0. && model.endpoint_offset == 0.);
     model.prepare_endpoints(&shape)?;
+    let mut basis = Vec::new();
+    let mut pair_counts = Vec::new();
+    let mixture = args.pair_basis && !model.interface_weights.is_empty();
+    if args.pair_basis && !mixture {
+        // Probe the production kernel with unit coefficients, including both
+        // endpoints of same-type contacts, without duplicating shell logic.
+        for kind in model.endpoint_weights.keys() {
+            for shell in 0..2 {
+                let mut probe = model.clone();
+                probe.endpoint_mayer = false;
+                probe.endpoint_mayer_wedge = false;
+                probe
+                    .endpoint_weights
+                    .values_mut()
+                    .for_each(|w| *w = [0.; 2]);
+                probe.endpoint_weights.get_mut(kind).unwrap()[shell] = 1.;
+                probe.prepare_endpoints(&shape)?;
+                basis.push(probe);
+            }
+        }
+    }
     let xyz: Vec<_> = shape.atoms.iter().map(|a| a.center).collect();
     let normals = args.orientation.then(|| {
         compute_body_normals(
@@ -51,7 +78,7 @@ fn main() -> Result<()> {
     // Strata: excluded volume, contacting, outside the potential.
     let mut edge = |p: Pose, q: Pose| {
         if tree.overlaps(&Placed::new(p), &Placed::new(q)) {
-            return (0usize, 0., None);
+            return (0usize, 0., None, -1i64);
         }
         let rp = rotation(p.orientation);
         let qt = transpose(rotation(q.orientation));
@@ -60,15 +87,43 @@ fn main() -> Result<()> {
         let r = matmul(qt, rp);
         tree.active_atoms_in_frame(&r, &t, &u, 4., &mut active);
         let geometry = normals.as_deref().map(|n| (n, r));
-        match model.endpoint_contact(&xyz, &grid, &active, geometry) {
-            Some((e, patches)) => (1, e, geometry.map(|_| Box::new(patches))),
-            None => (2, 0., None),
+        let mut hist = mixture.then(|| vec![0usize; model.interface_weights[0].len()]);
+        match model.endpoint_contact_features(&xyz, &grid, &active, geometry, hist.as_deref_mut()) {
+            Some((e, patches)) => {
+                if let Some(row) = hist {
+                    pair_counts.push(row);
+                } else if args.pair_basis {
+                    let row: Vec<_> = basis
+                        .iter()
+                        .map(|m| m.endpoint_energy(&xyz, &grid, &active).unwrap() as usize)
+                        .collect();
+                    pair_counts.push(row);
+                }
+                (
+                    1,
+                    e,
+                    geometry.map(|_| Box::new(patches)),
+                    pair_counts.len() as i64 - 1,
+                )
+            }
+            None => (2, 0., None, -2),
         }
     };
     let origin = Pose {
         position: [0.; 3],
         orientation: [1., 0., 0., 0.],
     };
+    if args.score_poses {
+        let poses: Vec<Pose> = serde_json::from_reader(std::io::stdin().lock())?;
+        let mut scores = Vec::with_capacity(poses.len());
+        for p in poses {
+            p.validate()?;
+            let (kind, e, _, _) = edge(origin, p);
+            scores.push((kind, e));
+        }
+        println!("{}", json!({"radius": radius, "scores": scores}));
+        return Ok(());
+    }
     // Independent arms avoid spurious self-pairs in the product measure.
     let mut pools = [[vec![], vec![]], [vec![], vec![]]];
     for pool in &mut pools {
@@ -85,23 +140,27 @@ fn main() -> Result<()> {
                 position,
                 orientation: q.map(|v| v / n),
             };
-            let (kind, e, patches) = edge(origin, p);
+            let (kind, e, patches, index) = edge(origin, p);
             if kind < 2 {
-                pool[kind].push((p, e, patches));
+                pool[kind].push((p, e, patches, index));
             }
         }
         ensure!(pool.iter().all(|v| !v.is_empty()), "increase --samples");
     }
     let mut strata = Vec::new();
     let mut features = Vec::new();
+    let mut indices = Vec::new();
     for (i, j) in [(0, 0), (0, 1), (1, 1)] {
         let a = &pools[0][i];
         let b = &pools[1][j];
         let mut rows = Vec::new();
         for _ in 0..args.triples {
-            let (p, ep, ref pa) = a[rng.random_range(0..a.len())];
-            let (q, eq, ref pb) = b[rng.random_range(0..b.len())];
-            let (k, e, pq) = edge(p, q);
+            let (p, ep, ref pa, ip) = a[rng.random_range(0..a.len())];
+            let (q, eq, ref pb, iq) = b[rng.random_range(0..b.len())];
+            let (k, e, pq, ir) = edge(p, q);
+            if args.pair_basis {
+                indices.push([ip, iq, ir]);
+            }
             if let (Some(pa), Some(pb)) = (pa, pb) {
                 features.push(junctions(pa, pb, pq.as_deref()));
             }
@@ -123,10 +182,13 @@ fn main() -> Result<()> {
         .iter()
         .flat_map(|pool| pool[1].iter().map(|r| r.1))
         .collect();
-    println!(
-        "{}",
-        json!({"counts":counts, "energies":energies, "strata":strata, "features":features})
-    );
+    let mut output =
+        json!({"counts":counts, "energies":energies, "strata":strata, "features":features});
+    if args.pair_basis {
+        output["pair_counts"] = json!(pair_counts);
+        output["triangle_indices"] = json!(indices);
+    }
+    println!("{output}");
     Ok(())
 }
 

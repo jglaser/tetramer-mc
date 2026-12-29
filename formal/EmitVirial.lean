@@ -7,6 +7,7 @@ open ReversibleSampling.PhysicsCore
 structure Expr where
   text : String
 
+instance : Add Expr := ⟨fun x y => ⟨s!"({x.text} + {y.text})"⟩⟩
 instance : Sub Expr := ⟨fun x y => ⟨s!"({x.text} - {y.text})"⟩⟩
 instance : Mul Expr := ⟨fun x y => ⟨s!"({x.text} * {y.text})"⟩⟩
 instance : Div Expr := ⟨fun x y => ⟨s!"({x.text} / {y.text})"⟩⟩
@@ -21,6 +22,8 @@ def main : IO Unit := do
   let ab : Expr := ⟨"ab"⟩
   let ac : Expr := ⟨"ac"⟩
   let bc : Expr := ⟨"bc"⟩
+  emit "mayer_energy(f)" (mayerEnergy (fun x => ⟨s!"np.log({x.text})"⟩) one ⟨"f"⟩)
+  emit "interface_weight(total, count)" (interfaceWeight one ⟨"total"⟩ ⟨"count"⟩)
   emit "reduced_b2(mayer_sum, excluded)" (reducedB2 one ⟨"mayer_sum"⟩ ⟨"excluded"⟩)
   emit "mayer_triangle(ab, ac, bc)" (mayerTriangle one ab ac bc)
   emit "triplet(ab, ac, bc, u3, multiplicity)"

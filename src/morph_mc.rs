@@ -62,6 +62,16 @@ pub struct ChemistryModel {
     /// Standalone atom-type contributions in kT for d <= 3.5 and 3.5 < d <= 4 A.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub endpoint_weights: std::collections::BTreeMap<String, [f64; 2]>,
+    /// Sum nonnegative Mayer contributions before converting to pair energy.
+    #[serde(default)]
+    pub endpoint_mayer: bool,
+    /// Positive Boltzmann factors by extent, unordered atom pair, shell and shared atom.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interface_weights: Vec<Vec<f64>>,
+    #[serde(skip)]
+    pub interface_types: Vec<usize>,
+    #[serde(default)]
+    pub endpoint_mayer_wedge: bool,
     /// Offset per contacting body pair, then symmetric energy cap (zero disables cap).
     #[serde(default)]
     pub endpoint_offset: f64,
@@ -489,8 +499,34 @@ impl ChemistryModel {
                 && self.endpoint_weights.values().flatten().all(|v| v.is_finite()),
             "endpoint chemistry requires atom names and finite weights"
         );
+        ensure!(
+            !self.endpoint_mayer || (self.endpoint_cap == 0. && self.endpoint_offset == 0.
+                && self.endpoint_weights.values().flatten().all(|&v| v >= 0.)),
+            "Mayer endpoints require nonnegative weights and no cap or offset"
+        );
+        if self.endpoint_mayer_wedge {
+            let w = self.endpoint_orientation.unwrap_or_default();
+            // The skew feature is a dot product of two sums of unit vectors.
+            let bound = w.iter().map(|v| v.abs()).sum::<f64>() + 3. * w[6].abs();
+            ensure!(
+                self.endpoint_mayer && !self.endpoint_wedge.is_empty()
+                    && self.endpoint_wedge.iter().all(|v| 1. + v > bound),
+                "Mayer junctions require a strictly positive weight for every orientation"
+            );
+        }
         self.endpoint_atoms.clear();
         self.endpoint_roles.clear();
+        self.interface_types.clear();
+        if !self.interface_weights.is_empty() {
+            let n = self.endpoint_weights.len();
+            ensure!(
+                self.endpoint_mayer && self.interface_weights.len() == 6
+                    && self.endpoint_weights.values().flatten().all(|&v| v == 0.)
+                    && self.interface_weights.iter().all(|row| row.len() == 2 * n * (n + 1)
+                        && row.iter().all(|v| v.is_finite() && *v > 0.)),
+                "interface mixtures require six positive joint tables and zero endpoint weights"
+            );
+        }
         if let Some(w) = self.endpoint_orientation {
             ensure!(
                 !self.endpoint_wedge.is_empty() && w.iter().all(|x| x.is_finite()),
@@ -509,6 +545,9 @@ impl ChemistryModel {
                 anyhow::anyhow!("missing endpoint type for {res}:{atom}")
             })?;
             self.endpoint_atoms.push(*w);
+            if !self.interface_weights.is_empty() {
+                self.interface_types.push(self.endpoint_weights.keys().position(|k| k == kind).unwrap());
+            }
             self.endpoint_roles.push(match kind {
                 "+" => 1,
                 "-" => -1,
@@ -536,8 +575,20 @@ impl ChemistryModel {
         active: &[(usize, Vec3)],
         geometry: Option<(&[Vec3], crate::math::Mat3)>,
     ) -> Option<(f64, [EndpointPatch; 2])> {
+        self.endpoint_contact_features(centers, grid, active, geometry, None)
+    }
+
+    pub fn endpoint_contact_features(
+        &self,
+        centers: &[Vec3],
+        grid: &BallGrid,
+        active: &[(usize, Vec3)],
+        geometry: Option<(&[Vec3], crate::math::Mat3)>,
+        mut histogram: Option<&mut [usize]>,
+    ) -> Option<(f64, [EndpointPatch; 2])> {
         let mut energy = 0.;
         let mut count = 0usize;
+        let mut contacts = Vec::new();
         let mut patches = [EndpointPatch::default(); 2];
         for &(i, y) in active {
             for j in grid.near(&y) {
@@ -545,9 +596,13 @@ impl ChemistryModel {
                 let d2 = x * x + y * y + z * z;
                 if d2 <= 16. {
                     count += 1;
-                    let [a0, a1] = self.endpoint_atoms[i];
-                    let [b0, b1] = self.endpoint_atoms[j];
-                    energy += physics_core::atom_energy(d2, a0, a1, b0, b1);
+                    if self.interface_weights.is_empty() {
+                        let [a0, a1] = self.endpoint_atoms[i];
+                        let [b0, b1] = self.endpoint_atoms[j];
+                        energy += physics_core::atom_energy(d2, a0, a1, b0, b1);
+                    } else {
+                        contacts.push((i, j, usize::from(d2 > 12.25)));
+                    }
                     if let Some((normals, _)) = geometry {
                         for (patch, k) in patches.iter_mut().zip([i, j]) {
                             patch.center = add(patch.center, centers[k]);
@@ -576,7 +631,26 @@ impl ChemistryModel {
             patches[0].partner = matvec(transpose(r), patches[1].normal);
             patches[1].partner = matvec(r, patches[0].normal);
         }
-        energy = physics_core::capped(energy, self.endpoint_offset, self.endpoint_cap);
+        energy = if !contacts.is_empty() {
+            let weights = &self.interface_weights[count.ilog2().min(5) as usize];
+            let mut total = 0.;
+            for &(i, j, shell) in &contacts {
+                let a = self.interface_types[i];
+                let b = self.interface_types[j];
+                let pair = a.max(b) * (a.max(b) + 1) / 2 + a.min(b);
+                let shared = contacts.iter().any(|&(k, l, _)| (i == k) != (j == l));
+                let index = 4 * pair + 2 * shell + usize::from(shared);
+                total += weights[index];
+                if let Some(row) = histogram.as_deref_mut() {
+                    row[index] += 1;
+                }
+            }
+            -physics_core::interface_weight(total, count as f64).ln()
+        } else if self.endpoint_mayer {
+            physics_core::mayer_energy(energy)
+        } else {
+            physics_core::capped(energy, self.endpoint_offset, self.endpoint_cap)
+        };
         Some((energy, patches))
     }
 
@@ -585,12 +659,14 @@ impl ChemistryModel {
         let cos = crate::math::dot(a.u, b.u) / (norm(a.u) * norm(b.u));
         let bin = physics_core::bin_position(cos, n as f64) as usize;
         let base = self.endpoint_wedge[bin.min(n - 1)];
-        let Some([w0, w1, w2, w3, w4, w5, w6, w7]) = self.endpoint_orientation else {
-            return base;
+        let value = if let Some([w0, w1, w2, w3, w4, w5, w6, w7]) = self.endpoint_orientation {
+            let [f0, f1, f2, f3, f4, f5, f6, f7] =
+                a.interface.as_ref().unwrap().features(b.interface.as_ref().unwrap());
+            physics_core::wedge(base, w0, w1, w2, w3, w4, w5, w6, w7, f0, f1, f2, f3, f4, f5, f6, f7)
+        } else {
+            base
         };
-        let [f0, f1, f2, f3, f4, f5, f6, f7] =
-            a.interface.as_ref().unwrap().features(b.interface.as_ref().unwrap());
-        physics_core::wedge(base, w0, w1, w2, w3, w4, w5, w6, w7, f0, f1, f2, f3, f4, f5, f6, f7)
+        if self.endpoint_mayer_wedge { physics_core::mayer_energy(value) } else { value }
     }
 
     pub fn has_hofmeister(&self) -> bool {
@@ -2752,7 +2828,8 @@ impl MorphMc {
     pub fn with_chemistry_model(mut self, mut chem: ChemistryModel) -> Result<Self> {
         if chem.endpoint_weights.is_empty() {
             ensure!(
-                chem.endpoint_orientation.is_none() && chem.endpoint_wedge.is_empty()
+                !chem.endpoint_mayer && !chem.endpoint_mayer_wedge && chem.interface_weights.is_empty()
+                    && chem.endpoint_orientation.is_none() && chem.endpoint_wedge.is_empty()
                     && chem.endpoint_offset == 0. && chem.endpoint_cap == 0.,
                 "endpoint calibration requires endpoint weights"
             );

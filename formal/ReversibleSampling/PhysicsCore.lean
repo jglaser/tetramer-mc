@@ -3,6 +3,12 @@ The host supplies geometry, Gaussian variates and the special-function constants
 
 namespace ReversibleSampling.PhysicsCore
 
+@[inline] def mayerEnergy {α : Type} [Add α] [Neg α] (log : α → α) (one f : α) : α :=
+  -log (one + f)
+
+@[inline] def interfaceWeight {α : Type} [Add α] [Div α] (one total count : α) : α :=
+  (one + total) / (one + count)
+
 @[inline] def atomEnergy {α : Type} [Add α] [LE α] [DecidableLE α]
     (r2 split a0 a1 b0 b1 : α) : α :=
   if r2 ≤ split then a0 + b0 else a1 + b1
@@ -94,6 +100,8 @@ def atomEnergy (r2 a0 a1 b0 b1 : Float) : Float :=
   PhysicsCore.atomEnergy r2 ((49 : UInt64).toFloat / (4 : UInt64).toFloat) a0 a1 b0 b1
 
 def capped (energy offset cap : Float) : Float := PhysicsCore.capped zero energy offset cap
+def mayerEnergy (f : Float) : Float := PhysicsCore.mayerEnergy Float.log one f
+def interfaceWeight (total count : Float) : Float := PhysicsCore.interfaceWeight one total count
 def binPosition (cos n : Float) : Float := PhysicsCore.binPosition one half cos n
 
 structure Features where

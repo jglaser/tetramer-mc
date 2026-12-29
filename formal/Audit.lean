@@ -14,6 +14,15 @@ import ReversibleSampling
 #print axioms ReversibleSampling.PhysicsCore.fk_bond_survival
 #print axioms ReversibleSampling.PhysicsCore.gca_bond_survival
 #print axioms ReversibleSampling.PhysicsCore.b2_matching
+#print axioms ReversibleSampling.PhysicsCore.mayer_weight
+#print axioms ReversibleSampling.PhysicsCore.interface_positive
+#print axioms ReversibleSampling.PhysicsCore.interface_mayer
+#print axioms ReversibleSampling.PhysicsCore.mayer_sum_valid
+#print axioms ReversibleSampling.PhysicsCore.mayer_signed_valid
+#print axioms ReversibleSampling.PhysicsCore.mayer_closed_wedge
+#print axioms ReversibleSampling.PhysicsCore.mayer_b2_gradient
+#print axioms ReversibleSampling.PhysicsCore.mayer_triangle_cubic
+#print axioms ReversibleSampling.PhysicsCore.mayer_triangle_gradient
 #print axioms ReversibleSampling.PhysicsCore.missing_edge
 #print axioms ReversibleSampling.PhysicsCore.triangle_reweight
 #print axioms ReversibleSampling.PhysicsCore.b3_additive

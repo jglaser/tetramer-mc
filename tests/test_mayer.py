@@ -1,4 +1,6 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,10 +11,103 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/inductive"))
 import mayer  # noqa: E402
 import interface_mixture as joint  # noqa: E402
 from importance_b2 import mixture  # noqa: E402
-from thermo_data import assembly_counts, cluster_weights  # noqa: E402
+from generator_test import connectivity, diagnostic  # noqa: E402
+from relax_lattice import neighbors, relax, strains  # noqa: E402
+from thermo_data import (  # noqa: E402
+    assembly_counts,
+    auxiliary_entries,
+    cluster_weights,
+    recipe_weights,
+)
 
 
 class MayerTest(unittest.TestCase):
+    def test_strain_basis_preserves_space_group(self):
+        import gemmi
+
+        for name, gamma, dimension in [
+            ("P 1", 90, 6),
+            ("C 1 2 1", 90, 4),
+            ("P 21 21 21", 90, 3),
+            ("P 31", 120, 2),
+            ("P 21 3", 90, 1),
+        ]:
+            group = gemmi.find_spacegroup_by_name(name)
+            cell = np.array(gemmi.UnitCell(30, 30, 30, 90, 90, gamma).orth.mat)
+            basis = strains(group, cell)
+            self.assertEqual(len(basis), dimension)
+            for op in group.operations():
+                r = cell @ (np.array(op.rot) / op.DEN) @ np.linalg.inv(cell)
+                np.testing.assert_allclose(basis @ r, r @ basis, atol=1e-12)
+
+    def test_relax_preserves_connected_translations_without_clashes(self):
+        import gemmi
+
+        group = gemmi.find_spacegroup_by_name("P 1")
+        cell = np.diag([3.8, 3.7, 3.7])
+        x = np.array([[-0.3, 0.0, 0.0], [0.3, 0.0, 0.0]])
+        radii = np.full(2, 1.7)
+
+        def connected(ops):
+            return connectivity(ops, 1)[1]
+
+        y, relaxed, info = relax(group, cell, x, radii, connected)
+        self.assertGreater(info["volume_ratio"], 1)
+        np.testing.assert_allclose(np.linalg.norm(y[1] - y[0]), 0.6)
+        edges = list(neighbors(group, relaxed, y.mean(0), y - y.mean(0), radii))
+        self.assertTrue(connected([g for g, _, _ in edges]))
+        self.assertGreater(min(gap.min() for _, _, gap in edges), 0)
+        self.assertIsNone(relax(group, np.diag([3.8, 3.7, 8.0]), x, radii, connected))
+
+    def test_screw_generators_and_missing_orbits(self):
+        import gemmi
+
+        ops = list(gemmi.find_spacegroup_by_name("P 21 21 21").operations())
+        self.assertEqual(connectivity(ops[1:2], 4), (1, False))
+        self.assertEqual(connectivity([ops[1].inverse(), ops[2]], 4), (3, True))
+        translations = [gemmi.Op(s) for s in ("x+1,y,z", "x,y+1,z", "x,y,z+1")]
+        self.assertEqual(connectivity(translations, 4), (3, False))
+        self.assertEqual(connectivity(translations, 1), (3, True))
+
+    def test_index_and_tied_connectivity_thresholds(self):
+        import gemmi
+
+        ops = [gemmi.Op(s) for s in ("x+2,y,z", "x,y+1,z", "x,y,z+1", "x+1,y,z")]
+        self.assertEqual(connectivity(ops[:2], 1), (2, False))
+        self.assertEqual(connectivity(ops[:3], 1), (3, False))
+        result = diagnostic(ops, 1, {"ordered": [4, 3, 2, -1], "tied": [1] * 4})
+        self.assertEqual(result["ordered"]["thresholds"], [4, 3, 2, -1])
+        self.assertEqual(result["random"]["steps"], [1, 2 + 1 / 6, 3.5, 3.75])
+        self.assertEqual(result["tied"]["steps"], result["random"]["steps"])
+        self.assertEqual(diagnostic([], 1, {})["random"]["steps"], [None] * 4)
+
+    def test_single_recipe_panel_excludes_test_families_and_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / "data/v1/cif"
+            cache.mkdir(parents=True)
+            (root / "pdbforms").mkdir()
+            rows = [
+                dict(id=pid, protein=protein, c30=group, cls=cls, n_chain=1, res=1.8)
+                for pid, protein, group, cls in [
+                    ("A", "a", "train", "salt"),
+                    ("B", "b", "test", "polymer"),
+                    ("C", "b", "other", "salt"),
+                    ("D", "d", "test", "polymer"),
+                    ("E", "e", "other", "organic"),
+                    ("F", "f", "train", "polymer"),
+                ]
+            ]
+            for row in rows:
+                (cache / f"{row['id']}.cif.gz").touch()
+            (root / "pdbforms/table.json").write_text(json.dumps(rows))
+            paired = {r["id"]: r for r in rows[:2]}
+            self.assertEqual(set(auxiliary_entries(root, paired, {"test"})), {"F"})
+
+    def test_single_recipe_does_not_reduce_structure_weight(self):
+        weights = recipe_weights(["a", "a", "b"], np.array([2, 1, 1]))
+        np.testing.assert_allclose(weights, [0.125, 0.125, 0.25, 0.5])
+
     def test_polymer_copies_not_ligands_determine_assembly_size(self):
         import gemmi
         from types import SimpleNamespace as Record
@@ -82,6 +177,22 @@ class MayerTest(unittest.TestCase):
         np.testing.assert_allclose(x @ a.repeat(2), tied @ a)
         np.testing.assert_allclose(1 + x @ a.repeat(2), [0.55, 1.0, 2.6, 1 + 128 / 33])
 
+    def test_importance_mass_matches_replicated_contacts(self):
+        counts = np.array([[1, 0], [0, 10], [2, 3]])
+        multiplicity = np.array([3, 1, 2])
+        cond = np.ones(5)
+        repeated = counts.repeat(multiplicity, axis=0)
+        for tied in (False, True):
+            weighted, direct = joint.bank_data(
+                [(cond, counts, 40, [], multiplicity * 2), (cond, repeated, 20, [])],
+                extent_only=tied,
+            )
+            self.assertAlmostEqual(weighted[2], direct[2])
+            np.testing.assert_allclose(weighted[4], direct[4])
+            np.testing.assert_allclose(
+                weighted[1].toarray(), joint.basis(counts, tied).toarray()
+            )
+
     def test_pooled_mixture_gradient_with_frozen_negatives(self):
         rng = np.random.default_rng(12)
         counts = rng.integers(1, 8, size=(50, 3))
@@ -91,7 +202,10 @@ class MayerTest(unittest.TestCase):
         )
         w = rng.normal(size=90) * 0.1
         banks = joint.mine_banks(
-            w, joint.bank_data([(cond[0], counts, 400, counts[:2])])
+            w,
+            joint.bank_data(
+                [(cond[0], counts, 400, counts[:2], rng.random(len(counts)))]
+            ),
         )
 
         def loss(v):

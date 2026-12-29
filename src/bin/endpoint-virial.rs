@@ -121,7 +121,11 @@ fn main() -> Result<()> {
             let (kind, e, _, _) = edge(origin, p);
             scores.push((kind, e));
         }
-        println!("{}", json!({"radius": radius, "scores": scores}));
+        let mut output = json!({"radius": radius, "scores": scores});
+        if args.pair_basis {
+            output["pair_counts"] = json!(pair_counts);
+        }
+        println!("{output}");
         return Ok(());
     }
     // Independent arms avoid spurious self-pairs in the product measure.

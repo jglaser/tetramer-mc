@@ -98,9 +98,8 @@ def loss(w, data, weights, banks, mine, pooling=0.0):
         grad += pooling * deviation
     for j in range(5):
         grad[:, j] += np.bincount(col, factor * cond[ids[row], j], minlength=len(grad))
-    for recipe, x, excluded, pos, first, negatives, mass in banks:
+    for recipe, x, ratio, pos, first, negatives, mass in banks:
         a = coefficients(w, recipe)
-        ratio = x.shape[0] / excluded
         z = ratio + first @ a
         error = np.log(z / (ratio + 2.5))
         value += mass * 0.5 * error**2
@@ -117,26 +116,33 @@ def loss(w, data, weights, banks, mine, pooling=0.0):
     return value, grad.ravel()
 
 
-def bank_data(banks, extent_only=False, groups=None):
+def bank_data(banks, extent_only=False, groups=None, *, masses=None):
     result = []
-    masses = cluster_weights(groups if groups is not None else np.arange(len(banks)))
-    for mass, (recipe, counts, excluded, positives) in zip(masses, banks, strict=True):
+    if masses is None:
+        masses = cluster_weights(
+            groups if groups is not None else np.arange(len(banks))
+        )
+    for mass, (recipe, counts, excluded, positives, *extra) in zip(
+        masses, banks, strict=True
+    ):
         x = basis(counts, extent_only)
         pos = basis(positives, extent_only).toarray() if len(positives) else None
-        first = np.asarray(x.sum(axis=0)).ravel() / excluded
-        result.append((recipe, x, excluded, pos, first, None, mass))
+        importance = extra[0] if extra else np.ones(len(counts))
+        ratio = importance.sum() / excluded
+        first = (x.T @ importance) / excluded
+        result.append((recipe, x, ratio, pos, first, None, mass))
     return result
 
 
 def mine_banks(w, banks):
     """Freeze the hard set for a smooth second optimization."""
     result = []
-    for recipe, x, excluded, pos, first, _, mass in banks:
+    for recipe, x, ratio, pos, first, _, mass in banks:
         negatives = None
         if pos is not None:
             f = x @ coefficients(w, recipe)
             negatives = x[np.argsort(-f, kind="stable")[:32]].toarray()
-        result.append((recipe, x, excluded, pos, first, negatives, mass))
+        result.append((recipe, x, ratio, pos, first, negatives, mass))
     return result
 
 

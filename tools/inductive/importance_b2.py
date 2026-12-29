@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 from virial_core import reduced_b2
 
 
-def score(binary, folder, t, rot):
+def score(binary, folder, t, rot, *, basis=False):
     poses = [
         dict(position=x, orientation=q)
         for x, q in zip(
@@ -24,8 +24,9 @@ def score(binary, folder, t, rot):
         [
             binary,
             folder / "shape.json",
-            folder / "endpoint.json",
+            folder / ("raw.json" if basis else "endpoint.json"),
             "--score-poses",
+            *(["--pair-basis"] if basis else []),
             "--samples",
             "0",
             "--seed",
@@ -36,6 +37,12 @@ def score(binary, folder, t, rot):
         input=json.dumps(poses).encode(),
     )
     data = json.loads(output)
+    if basis:
+        return (
+            data["radius"],
+            np.array(data["scores"])[:, 0],
+            np.asarray(data["pair_counts"]),
+        )
     return data["radius"], np.array(data["scores"]).T
 
 
@@ -122,6 +129,69 @@ def mixture(rng, n, radius, lo, hi, centers, rotations, width=0.5, angle=np.deg2
     if not np.all(q > 0):
         raise ValueError("proposal outside mixture support")
     return t, rot, q
+
+
+def training_bank(binary, folder, coefficients, seed, samples):
+    """Search for anchors, then integrate with fresh draws from a frozen proposal."""
+    from interface_mixture import basis
+
+    rng = np.random.default_rng(seed)
+    radius, _, _ = score(
+        binary, folder, np.zeros((1, 3)), Rotation.identity(1), basis=True
+    )
+    n = 12000
+    t = directions(rng, n) * (radius * np.cbrt(rng.random(n)))[:, None]
+    rot = Rotation.random(n, random_state=rng)
+
+    def objectives(t, rot):
+        _, kind, counts = score(binary, folder, t, rot, basis=True)
+        values = np.full((len(t), 3), -np.inf)
+        if len(counts):
+            values[kind == 1, 0] = counts.sum(1)
+            values[kind == 1, 1:] = basis(counts) @ coefficients
+        return values
+
+    values = objectives(t, rot)
+    shell = np.linalg.norm(t[np.isfinite(values[:, 0])], axis=1)
+    if not len(shell):
+        raise ValueError(f"no discovery contacts in {folder}")
+    # Separate searches for close packing and attraction under each recipe.
+    k = min(16, len(shell))
+    goal = np.repeat(np.arange(3), k)
+    ids = np.argsort(-values, axis=0)[:k].T.ravel()
+    best = values[ids, goal]
+    centers, rotations = t[ids], rot[ids]
+    parent = np.repeat(np.arange(len(ids)), 8)
+    for scale in np.geomspace(1.0, 0.08, 12):
+        t = centers[parent] + rng.normal(size=(len(parent), 3)) * scale
+        rot = rotations[parent] * Rotation.from_rotvec(
+            rng.normal(size=t.shape) * np.deg2rad(3) * scale
+        )
+        scores = objectives(t, rot)[np.arange(len(parent)), goal[parent]]
+        winners = scores.reshape(-1, 8).argmax(1) + 8 * np.arange(len(ids))
+        better = scores[winners] > best
+        if better.any():
+            best[better] = scores[winners[better]]
+            centers[better] = t[winners[better]]
+            rotations[better] = rot[winners[better]]
+
+    t, rot, q = mixture(
+        rng,
+        samples,
+        radius,
+        max(0, shell.min() - 2),
+        min(radius, shell.max() + 2),
+        centers,
+        rotations,
+        width=0.25,
+        angle=np.deg2rad(1.0),
+    )
+    _, kind, counts = score(binary, folder, t, rot, basis=True)
+    weights = 1 / q
+    excluded = weights[kind == 0].sum()
+    if not excluded or not len(counts):
+        raise ValueError(f"empty importance stratum in {folder}")
+    return counts.astype(np.int32), excluded, weights[kind == 1]
 
 
 def estimate(binary, folder, proposal, seed, samples):

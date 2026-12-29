@@ -24,10 +24,38 @@ def split(root):
     return pairs, entries, groups, held
 
 
+def auxiliary_entries(root, entries, held):
+    """Additional observed recipes only; never infer competing forms."""
+    paths = {}
+    for directory in ("data/v1/cif", "data/poly/cif", "condcontacts/cif"):
+        for path in (root / directory).glob("*.cif.gz"):
+            paths[path.name.removesuffix(".cif.gz")] = path
+    test_proteins = {r["protein"] for r in entries.values() if r["c30"] in held}
+    table = json.loads((root / "pdbforms/table.json").read_text())
+    return {
+        r["id"]: (r, paths[r["id"]])
+        for r in table
+        if r["id"] in paths
+        and r["id"] not in entries
+        and r["c30"]
+        and r["c30"] not in held
+        and r["protein"] not in test_proteins
+        and r["cls"] in ("polymer", "salt")
+        and r["n_chain"] == 1
+        and r["res"]
+        and r["res"] <= 2.5
+    }
+
+
 def cluster_weights(groups):
     """Unit total mass, divided equally among clusters and then their observations."""
     keys, idx, counts = np.unique(groups, return_inverse=True, return_counts=True)
     return 1.0 / (len(keys) * counts[idx])
+
+
+def recipe_weights(groups, sizes):
+    """Divide a structure's share of its cluster among its available recipes."""
+    return np.repeat(cluster_weights(groups) / sizes, sizes)
 
 
 def weighted(rows, weights):
@@ -80,6 +108,11 @@ def main():
     ap.add_argument("root", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument(
+        "--include-unpaired",
+        action="store_true",
+        help="add local single-recipe monomers outside the ranking set",
+    )
     args = ap.parse_args()
     _, entries, _, held = split(args.root)
     prior = json.loads((args.root / "data/assembly.json").read_text())
@@ -94,11 +127,23 @@ def main():
         for pid, r in entries.items()
         if r["c30"] not in held
     ]
+    if args.include_unpaired:
+        extra = auxiliary_entries(args.root, entries, held)
+        tasks.extend(
+            (pid, r["c30"], path, args.out, prior.get(pid))
+            for pid, (r, path) in extra.items()
+        )
     args.out.mkdir(parents=True)
     (args.out / "npz").mkdir()
     with ProcessPoolExecutor(args.jobs) as pool:
         records = dict(pool.map(prepare, tasks))
     (args.out / "assembly.json").write_text(json.dumps(records, indent=2))
+    if args.include_unpaired:
+        auxiliary = {
+            pid: r for pid, (r, _) in extra.items() if records[pid]["status"] == "ok"
+        }
+        (args.out / "unpaired.json").write_text(json.dumps(auxiliary, indent=2))
+        print("Additional single-recipe monomers:", len(auxiliary))
     print(Counter(r["status"].split("=")[0].split(" {")[0] for r in records.values()))
     print(
         "Eligible clusters:",

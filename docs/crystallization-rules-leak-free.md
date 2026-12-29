@@ -1186,3 +1186,219 @@ interfaces. Across 44 saved frames from the four pilots, one of 3,527
 contact observations matched the target (2CMP to 4ZC3, final frame).
 None matched the source or formed repeated poses. This isolated match
 does not establish nucleation.
+
+### Importance-sampled pair training
+
+Keep the same 244 monomers, split, cluster weights and pooling (0.001).
+Use the previous training fit only to guide discovery and fix pooling;
+do not initialize the new fit from its coefficients. For each shape draw
+12,000 uniform poses, then refine up to 16 anchors per objective: atom
+contact count (a proxy for complementarity) and attraction under each
+of the two recipes. Each search takes the best improving move among eight
+perturbations for 12 rounds. Discovery uses no crystal poses.
+
+Freeze the anchors. Draw 60,000 fresh poses per shape: 40% uniform ball,
+30% radial shell and 30% local translation/rotation caps (0.25 A, 1 degree).
+Use the full mixture density q including overlapping caps. Divide both
+the contact mass and the first Mayer moment by the hard-core mass, each
+computed with weights 1/q. This is a ratio estimator, not an exactly
+unbiased finite-sample B2*. The 32 strongest decoys are still selected by
+energy, not weighted by volume. B3 training retains the original uniform
+arms. Discovery adds work beyond the matched integration sample count.
+
+```bash
+cargo build --release --locked --bin endpoint-virial --bin morph-mc
+M="$D/mc"
+$P tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$M/mixture-importance-2" \
+  --mixture --training-geometry "$D/data/thermo-1" --jobs 6 \
+  --importance-fit "$M/mixture-expanded-1/fit.json"
+$P tools/inductive/orientation_mc.py launch --binary "$PWD/target/release/morph-mc" \
+  --pilot "$M/mixture-importance-2" --out-root "$M/mixture-importance-dock-2" \
+  --dock --sweeps 5000 --wait
+$P tools/inductive/importance_b2.py target/release/endpoint-virial \
+  "$M/mixture-importance-dock-2" "$M/mixture-importance-2/importance.json"
+```
+
+The first attempt hit the junction optimizer iteration limit. The second
+reused the same frozen banks with a higher limit. Raw 16-31 contact counts
+rose from 312 to 70,922; 32+ from 1 to 151 across 20 structures. But all
+151 came from tiny proposal neighborhoods: mean estimated 32+ volume
+relative to hard core was only 1.1e-16. This does not resolve the volume
+outside those neighborhoods. Median contact ESS fell from 1,275 to 1,088.
+
+For the two crossed controls, take the pair-stage coefficients from the
+B2 column, mine the indicated candidate bank under those coefficients,
+then refit with only the frozen negatives swapped. No junction refit is
+needed for pair ranking.
+
+| B2 bank | Decoy candidates | Test accuracy | Log loss | Both recipes correct / 97 |
+|---|---|---:|---:|---:|
+| Uniform | Uniform | 61.7% | 0.6672 | 37 |
+| Uniform | Importance | 61.3% | 0.6718 | 30 |
+| Importance | Uniform | 60.7% | 0.6715 | 35 |
+| Importance | Importance | 56.5% | 0.6784 | 22 |
+
+Before mining, accuracy was 59.7% uniform vs 59.5% importance. After
+mining, the full change was -5.2 percentage points (paired cluster
+bootstrap interval -10.3 to -0.1, same procedure as above). This single
+bank comparison cannot separate sampling variance from a systematic effect.
+The 2-3 contact bin supplied 83-96% of positive Mayer mass on all four
+transfers. Mean uniform-validation B2* ranged from -3.38 to -2.82, versus
+-5.78 to -2.41 previously. B3* remained noisy (4ZC3 to 2CMP: -6.39 to
+2.62, minimum wedge ESS 4.6). No native contacts or repeated poses in
+3,316 contact observations over 44 saved frames. Better discovery did
+not translate into better ranking or detectable assembly in this pilot.
+
+### Scaling uniform training beyond the paired panel
+
+```bash
+$P tools/inductive/thermo_data.py "$D" "$D/data/thermo-2" --include-unpaired --jobs 6
+$P tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$D/mc/mixture-scale-1" \
+  --training-geometry "$D/data/thermo-2" --mixture --fixed-pooling 0.001 --jobs 12
+$P tools/inductive/orientation_mc.py launch --binary "$PWD/target/release/morph-mc" \
+  --pilot "$D/mc/mixture-scale-1" --out-root "$D/mc/mixture-scale-dock-1" \
+  --dock --sweeps 5000 --wait
+```
+
+Join local `data/v1/cif`, `data/poly/cif` and `condcontacts/cif` caches
+to `pdbforms/table.json`. Require one chain, resolution at most 2.5 A,
+polymer or salt recipe, known training-eligible sequence cluster and the
+same monomer and quality checks. Exclude both held-out clusters and their
+protein IDs. Added 1,320 monomers (942 polymer, 378 salt) with one observed
+recipe each, bringing training to 1,564 structures in 1,288 clusters,
+1,808 recipe banks and 1,564 junction examples. Divide B2 weight equally
+among clusters, then structures, then available recipes. Only observed
+recipes contribute native-vs-decoy comparisons, so the single-recipe
+structures contribute more such comparisons per unit B2 weight. No new
+paired rankings were inferred. All 244 original uniform banks matched
+exactly. No sparsity penalty was applied.
+
+On the same 59 held-out clusters, accuracy was 59.7% vs 61.7% for 244
+structures (paired bootstrap difference -2.0 points, 95% interval -6.5 to
++2.3), and 53.3% for scaled extent-only. Log loss rose from 0.6672 to
+0.6733; both recipes were correct for 29 rather than 37 of 97 pairs.
+Before mining, both scales scored 59.7%. Only three of 2,011,220 sampled
+training interfaces had 32+ contacts. Single-contact interfaces supplied
+80.3-99.3% of the positive Mayer integral across the four transfers.
+Mean B2* was -2.63, -2.51, -1.52 and -2.24 in the same order as the
+expanded panel table. Across 44 saved frames, none of 2,788 contacts
+matched either native form and no pose repeated. Scaling this auxiliary
+data did not establish a gain; it does not test scaling paired recipe labels.
+
+### Retrospective space-group generator test
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+runs=(mixture-3 mixture-expanded-1 mixture-scale-1 mixture-importance-2)
+$P tools/inductive/generator_test.py "$D" "$D/mc/generators-deposited-3.json" "${runs[@]}"
+$P tools/inductive/generator_test.py "$D" "$D/mc/generators-hard-3.json" "${runs[@]}" --hard
+```
+
+Use the simulation atom selection and enumerate whole interfaces within
+4 A, including pure translations, identifying each operation with its
+inverse. Do not reuse the ranking histogram's directional fragments.
+Sort the contacts by pair strength `-beta U` under the observed recipe
+(no junction term), then admit them in order. For each prefix traverse
+the generated subgroup modulo conventional-cell translations. Unwrapped
+cycle shifts give its integer translation lattice. Full connectivity of
+the single general-position orbit requires reaching every cell image AND
+translation rank 3 with index 1 (gcd of the 3x3 minors). Rank 3 alone
+allows disconnected interpenetrating networks. Report the first score
+reaching each milestone, or null if unreachable. Average prefix lengths
+exactly over tie orders and, for the random control, all orders.
+
+Of 160 held-out crystals, 129 were annotated monomers. Among these, 128
+reached full connectivity at the deposited coordinates, where hard clashes
+are ignored. `--hard` keeps molecular orientations and fractional centers
+fixed and increases all cell lengths by a common factor until no hard
+spheres overlap. This preserves group relations but is **not** packing
+optimization. Median linear expansion was 6.9%. Only 60 monomers remained
+fully connected; 12 reached rank 2 only, 38 rank 1 only and 19 rank 0.
+
+Mean number of interfaces needed for full connectivity (lower is better),
+averaged within clusters then across clusters, conditional on reachability:
+
+| Ordering | Deposited (128, 50 clusters) | Hard (60, 36 clusters) |
+|---|---:|---:|
+| Random | 2.973 | 2.630 |
+| Contacting atoms | 2.754 | 2.543 |
+| Atom pairs | 2.789 | 2.553 |
+| 40 | 2.803 | 2.744 |
+| 244 | 2.811 | 2.611 |
+| 1,564 | 2.793 | 2.664 |
+| Importance | 2.794 | 2.632 |
+
+All four beat random on deposited coordinates, but none beat contacting
+atom count. On hard coordinates the paired 95% cluster bootstrap intervals
+for improvement over random all include zero (10,000 draws, seed 123).
+JSON includes all milestones, tied extent controls and individual scores.
+
+For each MC transfer, align the actual source monomer to the target via
+matched C-alpha atoms, then repeat the same test in the target cell.
+
+| Transfer | Linear expansion | Remaining interfaces | Maximum rank |
+|---|---:|---:|---:|
+| 4ZC3 to 2CMP | 9.6% | 2 | 3 (connected) |
+| 2CMP to 4ZC3 | 14.1% | 1 | 1 |
+| 7BAF to 7BAE | 32.6% | 1 | 1 |
+| 7BAE to 7BAF | 30.5% | 1 | 1 |
+
+On 4ZC3 to 2CMP the full-connectivity bottleneck strengths in run order
+were -0.41, -0.93, -0.88 and +0.94. Only the importance fit made both
+interfaces attractive. Surviving transfer scores agree with Rust pair
+evaluation. These results concern a single dilation path, not all feasible
+packings or rates of nucleation. Test symmetry-preserving relaxation of
+cell parameters and monomer placement before treating a missing generator
+as a chemistry error. No symmetry information enters the MC Hamiltonian.
+
+### Relaxing the cell and rigid pose under connectivity
+
+```bash
+OPENBLAS_NUM_THREADS=1 "$P" tools/inductive/generator_test.py "$D" \
+  "$D/mc/generators-relaxed-2.json" "${runs[@]}" --relax
+```
+
+`--transfers-only` restricts this calculation to the four MC transfers.
+`relax_lattice.py` projects symmetric Cartesian strains onto the invariant
+subspace of the point group. With cell matrix H, center c, strain E and
+translation t, the new cell and center are (I+E)H and (I+E)c+t. Rotate
+the rigid molecule about its center. Minimize the squared norm of
+(t, R theta, 2R E), with R the RMS atomic radius about the center and
+theta the rotation vector. Limit displacement to 3 A, rotation to 12
+degrees and Frobenius strain to 0.25. No chemistry enters this search.
+
+First try steric clearance alone. If the surviving original operations
+do not generate the whole group, enumerate inclusion-minimal generating
+subsets. Require at least one original atom pair within 3.99 A per
+selected operation. Add new clash constraints after each SLSQP solve,
+re-enumerating periodic images in the new cell; accept only a clash-free,
+fully connected solution. On failure try up to three additional starts
+(16 for transfers, seed 42), then report the uniform expansion fallback
+with `relaxation: null`. This is a local feasibility search, not a proof
+of impossibility or a free-energy optimization.
+
+123/129 held-out monomers yielded constrained solutions. Median center
+shift was 0.195 A, rotation 0.84 degrees and volume increase 2.41%.
+One additional crystal (4KVZ) connected under the fallback: total 124/129
+vs 60/129 with only uniform expansion. On those 124 (49 clusters), mean
+prefix length to full connectivity was 2.947 random, 2.732 contacting
+atoms, 2.893 for the 40-structure model, 2.808 for 244, 2.824 for 1,564
+and 2.825 for importance sampling. No fit beat contacting atom count.
+
+All four transfers admitted connected solutions. Table entries in the last
+four columns are full-connectivity bottleneck **strengths** (-beta U);
+positive means an attractive generating set. These are pair scores only.
+
+| Transfer | Volume change | Rotation | Target matches / contacts | 40 | 244 | 1,564 | Importance |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4ZC3 to 2CMP | +17.5% | 2.44 deg | 3/3 | 1.98 | 0.39 | 0.74 | 2.35 |
+| 2CMP to 4ZC3 | +13.9% | 3.68 deg | 2/2 | 0.12 | -0.08 | 0.99 | 0.11 |
+| 7BAF to 7BAE | +20.0% | 11.85 deg | 1/4 | 2.51 | 0.11 | 1.54 | 2.23 |
+| 7BAE to 7BAF | +20.5% | 9.83 deg | 2/3 | 2.88 | 2.81 | 3.37 | 3.11 |
+
+Rust scoring agreed on all transfer contacts and found no overlaps.
+Three transfers remain fully connected using only contacts that match the
+original MC target classifier (4 A, 25 degrees). For 7BAF to 7BAE the
+matching subset has rank zero: preserving generating operations need not
+preserve the exact binding poses. Feasibility alone says nothing about
+competition with non-native contacts or stability of a growing nucleus.

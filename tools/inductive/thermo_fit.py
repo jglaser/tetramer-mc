@@ -13,23 +13,24 @@ from scipy.special import expit, logsumexp
 
 import mayer
 import interface_mixture as mixture
+from importance_b2 import training_bank
 from endpoint_mc import atom_type, load_monomer
 from orientation import bins, observed
 from pair_energy import extract, macro
 from paired_rank import recipe
-from thermo_data import TARGETS, cluster_weights, split, weighted
+from thermo_data import TARGETS, cluster_weights, recipe_weights, split, weighted
 from virial import N_BINS, sample, virials, wedge_weights
 from virial_core import mayer_energy, reduced_b3
 
 
-def solve(loss, start, bounds=None):
+def solve(loss, start, bounds=None, *, maxiter=1500):
     fit = minimize(
         loss,
         start,
         method="L-BFGS-B",
         jac=True,
         bounds=bounds,
-        options={"maxiter": 1500},
+        options={"maxiter": maxiter},
     )
     if not fit.success:
         raise RuntimeError(fit.message)
@@ -166,7 +167,27 @@ def main():
         action="store_true",
         help="select chemical shrinkage within training clusters",
     )
+    ap.add_argument(
+        "--importance-fit",
+        type=Path,
+        help="freeze discovery and pooling from a matching training-only mixture fit.json",
+    )
+    ap.add_argument(
+        "--fixed-pooling",
+        type=float,
+        help="reuse a training-selected chemistry penalty",
+    )
     args = ap.parse_args()
+    if args.fixed_pooling is not None and (
+        not args.mixture
+        or args.importance_fit
+        or args.pool_chemistry
+        or not np.isfinite(args.fixed_pooling)
+        or args.fixed_pooling < 0
+    ):
+        ap.error("--fixed-pooling requires a nonnegative value and --mixture alone")
+    if args.importance_fit and (not args.mixture or args.pool_chemistry):
+        ap.error("--importance-fit requires --mixture without --pool-chemistry")
     if args.pool_chemistry and not args.mixture:
         ap.error("--pool-chemistry requires --mixture")
     if args.mixture:
@@ -186,8 +207,27 @@ def main():
     )
     pairs, entries, groups, held = split(args.root)
     train = ~np.isin(groups, list(held))
+    auxiliary = {}
+    if geometry and (geometry / "unpaired.json").exists():
+        if not args.mixture or args.importance_fit or args.pool_chemistry:
+            ap.error(
+                "unpaired geometry requires uniform --mixture; use --fixed-pooling for shrinkage"
+            )
+        auxiliary = json.loads((geometry / "unpaired.json").read_text())
+        test_proteins = {r["protein"] for r in entries.values() if r["c30"] in held}
+        for pid, r in auxiliary.items():
+            if (
+                pid in entries
+                or r["id"] != pid
+                or not r["c30"]
+                or r["c30"] in held
+                or r["protein"] in test_proteins
+                or r["cls"] not in ("polymer", "salt")
+            ):
+                raise ValueError(f"invalid unpaired training entry: {pid}")
+    shapes = {**entries, **auxiliary}
     selected = {}
-    for pid, r in entries.items():
+    for pid, r in shapes.items():
         group = r["c30"]
         if group in held:
             continue
@@ -209,6 +249,20 @@ def main():
     dim = 2 * len(types) + int(not args.mayer)
     if args.mixture:
         dim = 2 * len(types) * (len(types) + 1)
+        if args.importance_fit:
+            prior = json.loads(args.importance_fit.read_text())
+            panel = {
+                k: v if isinstance(v, list) else [v] for k, v in prior["train"].items()
+            }
+            if (
+                not prior["mixture"]
+                or prior["types"] != types
+                or panel != selected
+                or prior["held"] != sorted(held)
+            ):
+                raise ValueError("importance fit must match training panel and holdout")
+            discovery = np.array(prior["mined"])
+            fixed_pooling = prior["pooling_cv"]["best_mixture"]
         rows = mixture.interfaces(entries, contacts, types)
     elif args.mayer:
         rows = mayer.interfaces(entries, contacts, types)
@@ -247,7 +301,7 @@ def main():
     def prepare(folder, src, dst, w, source_dir=train_npz):
         folder.mkdir(parents=True, exist_ok=True)
         shape = load_monomer(source_dir / f"{src}.npz")
-        cond = np.array(recipe(entries[dst]))
+        cond = np.array(recipe(shapes[dst]))
         (folder / "shape.json").write_text(json.dumps(shape))
         (folder / "raw.json").write_text(
             json.dumps(
@@ -281,6 +335,26 @@ def main():
                 np.add.at(row, kinds[atoms] + (d.data > 3.5), 1)
             if not args.mayer:
                 row[-1] = 1
+        if pid not in auxiliary:
+            other = next(
+                r for a, b in pairs for s, r in ((a, b), (b, a)) if s["id"] == pid
+            )
+            alt = np.array(recipe(other))
+        if args.importance_fit:
+            coeff = mixture.coefficients(discovery, np.stack([cond, alt])).T
+            x, excluded, importance = training_bank(
+                args.bin / "endpoint-virial", folder, coeff, 31000 + i, 2 * args.samples
+            )
+            np.savez_compressed(
+                folder / "interfaces.npz",
+                counts=x,
+                excluded=excluded,
+                importance=importance,
+            )
+            return (
+                (cond, x, excluded, positive, importance),
+                (alt, x, excluded, [], importance),
+            ), native
         bank = sample(
             args,
             folder,
@@ -303,11 +377,12 @@ def main():
             extra = (first,)
         else:
             x = np.column_stack([x, np.ones(len(x))])
-        other = next(r for a, b in pairs for s, r in ((a, b), (b, a)) if s["id"] == pid)
         excluded = bank["counts"][:, 0].sum()
+        if pid in auxiliary:
+            return ((cond, x, excluded, positive),), native
         return (
             (cond, x, excluded, positive, *extra),
-            (np.array(recipe(other)), x, excluded, [], *extra),
+            (alt, x, excluded, [], *extra),
         ), native
 
     def evaluate(w, extent_only=False):
@@ -341,9 +416,15 @@ def main():
         )
 
     with ThreadPoolExecutor(args.jobs) as pool:
-        items = list(enumerate(pid for ids in selected.values() for pid in ids))
-        bank_groups = np.repeat([entries[pid]["c30"] for _, pid in items], 2)
+        # Append new structures so the original uniform draws retain their seeds.
+        ids = [pid for members in selected.values() for pid in members]
+        items = list(enumerate(sorted(ids, key=auxiliary.__contains__)))
         paired, native = zip(*pool.map(training, items))
+        shape_groups = [shapes[pid]["c30"] for _, pid in items]
+        sizes = np.array([len(pair) for pair in paired])
+        starts = np.cumsum(sizes) - sizes
+        bank_groups = np.repeat(shape_groups, sizes)
+        masses = recipe_weights(shape_groups, sizes)
         banks = [bank for pair in paired for bank in pair]
         print(
             "Ranking clusters:",
@@ -363,7 +444,11 @@ def main():
             )
             loss = mayer.loss
             if args.mixture:
-                pooling = 0.0
+                pooling = (
+                    fixed_pooling
+                    if args.importance_fit
+                    else (args.fixed_pooling or 0.0)
+                )
                 if args.pool_chemistry:
                     cv = mixture.select_pooling(
                         [pairs[i] for i in np.flatnonzero(train)],
@@ -379,7 +464,7 @@ def main():
                     mixture.rank_data(x, True),
                     mixture.rank_data(test_rank, True),
                 )
-                extent_banks = mixture.bank_data(banks, True, bank_groups)
+                extent_banks = mixture.bank_data(banks, True, masses=masses)
                 extent_pair = solve(
                     lambda w: mixture.loss(
                         w, extent_train, weights, extent_banks, False
@@ -394,7 +479,7 @@ def main():
                     extent_pair,
                 )
                 x, test_rank = mixture.rank_data(x), mixture.rank_data(test_rank)
-                banks = mixture.bank_data(banks, groups=bank_groups)
+                banks = mixture.bank_data(banks, masses=masses)
                 loss = partial(mixture.loss, pooling=pooling)
         else:
             x = rank[train].reshape(-1, len(start))
@@ -417,9 +502,23 @@ def main():
             folder = args.out / "train" / pid
             _, cond = prepare(folder, pid, pid, mined)
             v = mined.reshape(-1, 5) @ cond
-            bank = sample(args, folder, 11000 + i, args.samples, args.triples, True)
+            bank = sample(
+                args,
+                folder,
+                11000 + i,
+                args.samples,
+                args.triples,
+                True,
+                pair_basis=bool(args.importance_fit),
+            )
             if args.mixture:
-                _, x, _, _, first, _, _ = banks[2 * i]
+                _, x, _, _, first, _, _ = banks[starts[i]]
+                if args.importance_fit:
+                    # B3 uses independent uniform arms, not the discovery proposal.
+                    x = mixture.basis(bank["pair_counts"][: len(bank["energies"])])
+                    first = (
+                        np.asarray(x.sum(axis=0)).ravel() / bank["counts"][:, 0].sum()
+                    )
                 a = mixture.coefficients(mined, cond)
                 np.testing.assert_allclose(
                     bank["energies"], mayer_energy(x @ a), atol=1e-10
@@ -451,11 +550,12 @@ def main():
         examples = list(junctions.values())
         if not examples:
             raise ValueError("no training junctions")
-        example_weights = cluster_weights([entries[pid]["c30"] for pid in junctions])
+        example_weights = cluster_weights([shapes[pid]["c30"] for pid in junctions])
         if args.mayer_wedge:
             params = solve(
                 lambda w: mayer.wedge_loss(w, examples, example_weights),
                 np.zeros(N_BINS + 8),
+                maxiter=6000,
             )
             junction, _ = mayer.wedge_coefficients(params)
         else:
@@ -480,6 +580,13 @@ def main():
             ),
         )
         if args.mixture:
+            if auxiliary:
+                fit["unpaired"] = [pid for _, pid in items if pid in auxiliary]
+            if args.fixed_pooling is not None:
+                fit["fixed_pooling"] = pooling
+            if args.importance_fit:
+                fit["importance_fit"] = str(args.importance_fit)
+                fit["fixed_pooling"] = pooling
             if args.pool_chemistry:
                 fit["pooling_cv"] = cv
             fit["extent_only"] = extent.tolist()

@@ -1,5 +1,8 @@
 'ReversibleSampling.PoissonMemory.memoryRate_exp_ratio' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ReversibleSampling.PoissonMemory.memory_joint_flow_balance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReversibleSampling.PoissonMemory.slot_product' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReversibleSampling.PoissonMemory.core_acceptance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReversibleSampling.PoissonMemory.core_flow_balance' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ReversibleSampling.PoissonMemory.flow_term_closed_form' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ReversibleSampling.PoissonMemory.flow_term_symmetric' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ReversibleSampling.PoissonMemory.count_detailed_balance' depends on axioms: [propext, Classical.choice, Quot.sound]

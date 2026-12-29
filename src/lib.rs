@@ -49,6 +49,9 @@ pub mod contact_memory;
 pub mod cluster_phase;
 pub mod oligomer_proposal;
 pub mod morphometry;
+#[rustfmt::skip]
+#[allow(dead_code, unsafe_op_in_unsafe_fn)]
+mod memory_core;
 pub mod morph_mc;
 pub mod rigid_subset;
 pub mod solvation;

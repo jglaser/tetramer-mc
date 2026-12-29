@@ -115,6 +115,9 @@ import ReversibleSampling
 /-! Poisson-memory count detailed balance, prior-rate cancellation, and joint flow balance. -/
 #print axioms ReversibleSampling.PoissonMemory.memoryRate_exp_ratio
 #print axioms ReversibleSampling.PoissonMemory.memory_joint_flow_balance
+#print axioms ReversibleSampling.PoissonMemory.slot_product
+#print axioms ReversibleSampling.PoissonMemory.core_acceptance
+#print axioms ReversibleSampling.PoissonMemory.core_flow_balance
 #print axioms ReversibleSampling.PoissonMemory.flow_term_closed_form
 #print axioms ReversibleSampling.PoissonMemory.flow_term_symmetric
 #print axioms ReversibleSampling.PoissonMemory.count_detailed_balance

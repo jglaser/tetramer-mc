@@ -12,6 +12,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 rand = "0.10"
 rand_distr = "0.6"
 libm = "0.2"
+leanfran = { version = "=0.32.0", default-features = false }
 sha2 = "0.10"
 libc = "0.2"
 hoomd-gsd = { path = "vendor/hoomd-rs/hoomd-gsd" }

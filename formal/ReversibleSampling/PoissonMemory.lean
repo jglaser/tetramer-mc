@@ -1,4 +1,5 @@
 import Mathlib
+import ReversibleSampling.MemoryCore
 
 /-! Marked detailed balance of the Poisson-memory refresh.
 
@@ -22,7 +23,7 @@ noncomputable def keep (δ : ℝ) (n k : ℕ) : ℝ := n.choose k * (1 - δ) ^ k
 /-- Count-level Poisson-memory intensity `Λ(x) = lam_floor + lam_prior + lam * N(x)`, including
 the fixed monomer surface-prior rate `lam_prior`. -/
 noncomputable def memoryRate (lam_floor lam_prior lam : ℝ) (entries : ℕ) : ℝ :=
-  lam_floor + lam_prior + lam * (entries : ℝ)
+  MemoryCore.total lam_floor lam_prior lam (entries : ℝ)
 
 /-- Under a physical move changing the directed contact count from `entries` to `entries'`,
 the ratio of Poisson-memory count normalization factors `exp(-Λ(x')) / exp(-Λ(x))` depends
@@ -34,7 +35,7 @@ theorem memoryRate_exp_ratio (lam_floor lam_prior lam : ℝ) (entries entries' :
       Real.exp (-lam * ((entries' : ℝ) - (entries : ℝ))) := by
   rw [← Real.exp_sub]
   congr 1
-  unfold memoryRate
+  unfold memoryRate MemoryCore.total
   ring
 
 /-- Joint physical-plus-memory slot weight `π(x) * exp(-Λ(x)) * ∏_k μ_x(m_k)` times the
@@ -90,6 +91,47 @@ theorem memory_joint_flow_balance
   rw [mul_min_of_nonneg _ _ (le_of_lt hfx), mul_min_of_nonneg _ _ (le_of_lt hfy)]
   rw [mul_one, mul_one, mul_div_cancel₀ _ (ne_of_gt hfx),
     mul_div_cancel₀ _ (ne_of_gt hfy), min_comm]
+
+/-- Exponentiating the accumulated Rust-style slot changes reconstructs the
+product ratio, including empty memory and slots with unchanged intensity. -/
+theorem slot_product {ι : Type*} (s : Finset ι) (old new : ι → ℝ)
+    (ho : ∀ i ∈ s, 0 < old i) (hn : ∀ i ∈ s, 0 < new i) :
+    Real.exp (∑ i ∈ s, MemoryCore.slotDelta Real.log (old i) (new i)) =
+      (∏ i ∈ s, new i) / (∏ i ∈ s, old i) := by
+  rw [Real.exp_sum, ← prod_div_distrib]
+  apply prod_congr rfl
+  intro i hi
+  rw [MemoryCore.slotDelta, Real.exp_sub, Real.exp_log (hn i hi), Real.exp_log (ho i hi)]
+
+theorem core_acceptance (de rate old new slots qf qr : ℝ) (hf : 0 < qf) (hr : 0 < qr) :
+    MemoryCore.probability Real.exp 0 1
+      (MemoryCore.logRatio de (MemoryCore.countDelta rate old new + slots)
+        (Real.log qr - Real.log qf)) =
+    min 1 (Real.exp (-de) * (Real.exp (-rate * (new - old)) * Real.exp slots) * (qr / qf)) := by
+  have h (a : ℝ) : MemoryCore.probability Real.exp 0 1 a = min 1 (Real.exp a) := by
+    unfold MemoryCore.probability
+    split
+    · exact (min_eq_left (Real.one_le_exp_iff.mpr ‹0 ≤ a›)).symm
+    · exact (min_eq_right (Real.exp_le_one_iff.mpr (le_of_not_ge ‹¬0 ≤ a›))).symm
+  rw [h, MemoryCore.logRatio, MemoryCore.countDelta, Real.exp_add, Real.exp_add,
+    Real.exp_add, Real.exp_sub, Real.exp_log hr, Real.exp_log hf]
+
+/-- The shared log-space kernel satisfies the joint balance theorem on positive
+densities. `slots` is the sum from `slot_product`; reversal negates it. -/
+theorem core_flow_balance (x y floor prior rate oldWeight newWeight slots qf qr : ℝ)
+    (n k : ℕ) (ho : 0 < oldWeight) (hn : 0 < newWeight)
+    (hf : 0 < qf) (hr : 0 < qr) (hs : Real.exp slots = newWeight / oldWeight) :
+    Real.exp (-x) * Real.exp (-memoryRate floor prior rate n) * oldWeight * qf *
+      MemoryCore.probability Real.exp 0 1
+        (MemoryCore.logRatio (y - x) (MemoryCore.countDelta rate n k + slots)
+          (Real.log qr - Real.log qf)) =
+    Real.exp (-y) * Real.exp (-memoryRate floor prior rate k) * newWeight * qr *
+      MemoryCore.probability Real.exp 0 1
+        (MemoryCore.logRatio (x - y) (MemoryCore.countDelta rate k n + -slots)
+          (Real.log qf - Real.log qr)) := by
+  rw [core_acceptance _ _ _ _ _ _ _ hf hr, core_acceptance _ _ _ _ _ _ _ hr hf,
+    Real.exp_neg slots, hs, inv_div]
+  exact memory_joint_flow_balance x y floor prior rate oldWeight newWeight qf qr n k ho hn hf hr
 
 /-- One term of the flow `n → n'` through `k` kept slots, in symmetric closed form. -/
 theorem flow_term_closed_form (Λ δ : ℝ) {n n' k : ℕ} (hk : k ≤ n) (hk' : k ≤ n') :
@@ -149,7 +191,8 @@ theorem birth_mixture (floorRate priorRate rate : ℝ) (F P : M → ℝ)
     let Λ := memoryRate floorRate priorRate rate contacts.length
     floorRate / Λ * F m + priorRate / Λ * P m +
         (contacts.map (fun K => rate / Λ * K m)).sum =
-      (floorRate * F m + priorRate * P m + rate * (contacts.map (fun K => K m)).sum) / Λ := by
+      MemoryCore.intensity floorRate priorRate rate (F m) (P m)
+        (contacts.map (fun K => K m)).sum / Λ := by
   intro Λ
   have h (ks : List (M → ℝ)) :
       (ks.map (fun K => rate / Λ * K m)).sum =
@@ -157,7 +200,7 @@ theorem birth_mixture (floorRate priorRate rate : ℝ) (F P : M → ℝ)
     induction ks with
     | nil => simp
     | cons a ks ih => simp only [List.map_cons, List.sum_cons, ih, mul_add]
-  rw [h]
+  rw [h, MemoryCore.intensity]
   ring
 
 /-- The marked Poisson law is exactly the weight used by physical moves, relative to
@@ -198,8 +241,8 @@ against the normalized intensity used in the physical-move weight. -/
 theorem memory_refresh_balance (floorRate priorRate rate δ : ℝ) (F P : M → ℝ)
     (contacts : List (M → ℝ)) (kept lost born : List M) :
     let Λ := memoryRate floorRate priorRate rate contacts.length
-    let p := fun m => (floorRate * F m + priorRate * P m +
-      rate * (contacts.map (fun K => K m)).sum) / Λ
+    let p := fun m => MemoryCore.intensity floorRate priorRate rate (F m) (P m)
+      (contacts.map (fun K => K m)).sum / Λ
     let draw := fun m => floorRate / Λ * F m + priorRate / Λ * P m +
       (contacts.map (fun K => rate / Λ * K m)).sum
     markedFlow Λ δ p draw kept lost born = markedFlow Λ δ p draw kept born lost := by

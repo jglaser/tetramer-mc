@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build proofs, reject unexpected axiom dependencies, and record source hashes."""
 
+import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -9,9 +10,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 
 root = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser()
+parser.add_argument("--codegen", action="store_true", help="also check the LeanFran Rust kernel")
+options = parser.parse_args()
+if options.codegen:
+    subprocess.run([sys.executable, root / "generate_memory.py", "--check"], check=True)
 env = os.environ.copy()
 local_lake = root / ".elan/bin/lake"
 if local_lake.is_file():
@@ -37,6 +44,8 @@ for axioms in axiom_lists:
     assert {name.strip() for name in axioms.split(",") if name.strip()} <= allowed, axioms
 
 files = ["lean-toolchain", "lakefile.toml", "lake-manifest.json", "check.py"]
+if options.codegen:
+    files += ["generate_memory.py", "../src/memory_core.rs"]
 files += sorted(str(path.relative_to(root)) for path in
                 [*root.glob("*.lean"), *(root / "ReversibleSampling").glob("*.lean")])
 record = {

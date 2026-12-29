@@ -12,6 +12,7 @@ use crate::{
     math::{
         Pose, Vec3, add, cayley, matmul, matvec, norm, quaternion, rotation, scale, sub, transpose,
     },
+    memory_core,
     morphometry::BallGrid,
     solvation::{SolvationModel, SolvationState},
     spherical::Container,
@@ -2291,6 +2292,11 @@ fn quat_abs_dot(a: [f64; 4], b: [f64; 4]) -> f64 {
         .min(1.0)
 }
 
+fn accept_log_ratio(ratio: f64, rng: &mut StdRng) -> bool {
+    // Preserve the random stream: no uniform draw on guaranteed acceptance.
+    ratio >= 0. || rng.random::<f64>() < memory_core::probability(ratio)
+}
+
 fn rotation_haar_jacobian(theta: f64) -> f64 {
     if theta == 0. { 1. } else { (0.5 * theta / (0.5 * theta).sin()).powi(2) }
 }
@@ -2359,13 +2365,22 @@ impl MemorySettings {
         let t2 = m.position.iter().map(|x| x * x).sum::<f64>();
         (2. * std::f64::consts::PI * s2).powf(-1.5) * (-t2 / (2. * s2)).exp()
     }
-    /// Log intensity at `m` given its prior value and kernel sum over the contact entries.
-    fn log_mu(&self, m: Pose, prior: f64, sum: f64) -> f64 {
-        (self.lambda_floor * self.floor(m) + self.lambda_prior * prior + self.lambda * sum.max(0.))
-            .ln()
+    fn slot_delta(&self, m: Pose, prior: f64, old: f64, new: f64) -> f64 {
+        let floor = self.floor(m);
+        let intensity = |sum: f64| {
+            memory_core::intensity(
+                self.lambda_floor,
+                self.lambda_prior,
+                self.lambda,
+                floor,
+                prior,
+                sum.max(0.),
+            )
+        };
+        memory_core::slot_delta(intensity(old), intensity(new))
     }
     fn total(&self, entries: usize) -> f64 {
-        self.lambda_floor + self.lambda_prior + self.lambda * entries as f64
+        memory_core::total(self.lambda_floor, self.lambda_prior, self.lambda, entries as f64)
     }
     fn prior_value(&self, prior: &[(Pose, f64)], m: Pose) -> f64 {
         prior.iter().map(|&(c, w)| w * self.kernel(m, c)).sum()
@@ -4681,7 +4696,7 @@ impl MorphMc {
             return (0., Vec::new(), n_new, partners);
         }
         let mut sums = mem.sums.clone();
-        let mut d = -mem.s.lambda * (n_new as f64 - mem.entries as f64);
+        let mut d = memory_core::count_delta(mem.s.lambda, mem.entries as f64, n_new as f64);
         for (k, m) in mem.slots.iter().enumerate() {
             let removed: f64 = old_g.iter().map(|&g| mem.s.kernel(*m, g)).sum();
             let added: f64 = new_g.iter().map(|&g| mem.s.kernel(*m, g)).sum();
@@ -4690,7 +4705,7 @@ impl MorphMc {
             }
             let s_new = (mem.sums[k] - removed + added).max(0.);
             let pv = mem.prior_values[k];
-            d += mem.s.log_mu(*m, pv, s_new) - mem.s.log_mu(*m, pv, mem.sums[k]);
+            d += mem.s.slot_delta(*m, pv, mem.sums[k], s_new);
             sums[k] = s_new;
         }
         (d, sums, n_new, partners)
@@ -5557,10 +5572,10 @@ impl MorphMc {
         let (dl, old_likes, new_likes) = self.single_body_like_delta(b, old, new);
         let update = self.solv.propose(&[(b, new)])?;
         let (dm, sums, n_entries, partners) = self.memory_delta(b, new);
-        // Minus the log joint-target ratio: energy change minus the memory-conditional ratio.
-        let de = update.delta + d_well + self.like.weight * dl + delta.dc_chem - dm;
-        ensure!(!de.is_nan(), "NaN energy change");
-        if de <= 0. || rng.random::<f64>() < (-de).exp() {
+        let de = update.delta + d_well + self.like.weight * dl + delta.dc_chem;
+        let a = memory_core::log_ratio(de, dm, 0.);
+        ensure!(!a.is_nan(), "NaN energy change");
+        if accept_log_ratio(a, rng) {
             self.solv.commit(update);
             self.pair_count += delta.dp_well;
             self.like_sum += dl;
@@ -5794,9 +5809,10 @@ impl MorphMc {
         let log_ratio = self.dock_log_density(b, old, d, &comps, w_sum, u)
             - self.dock_log_density(b, new, d, &comps, w_sum, u);
         let (dm, sums, n_entries, partners) = self.memory_delta(b, new);
-        let a = -(update.delta + d_well + self.like.weight * dl + delta.dc_chem) + dm + log_ratio;
+        let de = update.delta + d_well + self.like.weight * dl + delta.dc_chem;
+        let a = memory_core::log_ratio(de, dm, log_ratio);
         ensure!(!a.is_nan(), "NaN docking acceptance");
-        if a >= 0. || rng.random::<f64>() < a.exp() {
+        if accept_log_ratio(a, rng) {
             self.solv.commit(update);
             self.pair_count += delta.dp_well;
             self.like_sum += dl;
@@ -6624,7 +6640,7 @@ impl MorphMc {
             return (0., Vec::new(), n_new, updates);
         }
         let mut sums = mem.sums.clone();
-        let mut d = -mem.s.lambda * (n_new as f64 - mem.entries as f64);
+        let mut d = memory_core::count_delta(mem.s.lambda, mem.entries as f64, n_new as f64);
         for (k, m) in mem.slots.iter().enumerate() {
             let removed: f64 = old_g.iter().map(|&g| mem.s.kernel(*m, g)).sum();
             let added: f64 = new_g.iter().map(|&g| mem.s.kernel(*m, g)).sum();
@@ -6633,7 +6649,7 @@ impl MorphMc {
             }
             let s_new = (mem.sums[k] - removed + added).max(0.);
             let pv = mem.prior_values[k];
-            d += mem.s.log_mu(*m, pv, s_new) - mem.s.log_mu(*m, pv, mem.sums[k]);
+            d += mem.s.slot_delta(*m, pv, mem.sums[k], s_new);
             sums[k] = s_new;
         }
         (d, sums, n_new, updates)
@@ -6957,9 +6973,9 @@ impl MorphMc {
             let update = self.solv.propose(&moves)?;
             let (dm, sums, n_entries, partners) = self.memory_delta(b0, new_b0);
             let de_total = update.delta + d_well + self.like.weight * dl + delta.dc_chem;
-            let log_acc = -de_total + fk_log_survival_diff + dm + log_q_ratio;
+            let log_acc = memory_core::log_ratio(de_total - fk_log_survival_diff, dm, log_q_ratio);
             ensure!(!log_acc.is_nan(), "NaN cluster move acceptance");
-            if log_acc >= 0. || rng.random::<f64>() < log_acc.exp() {
+            if accept_log_ratio(log_acc, rng) {
                 self.solv.commit(update);
                 self.pair_count += delta.dp_well;
                 self.like_sum += dl;
@@ -7192,9 +7208,9 @@ impl MorphMc {
         let update = self.solv.propose(&moves)?;
         let (dm, sums, n_entries, contact_updates) = self.memory_delta_multi(&in_cluster, &moves);
         let de_total = update.delta + d_well + self.like.weight * dl + dc;
-        let log_acc = -de_total + fk_log_survival_diff + dm + log_q_ratio;
+        let log_acc = memory_core::log_ratio(de_total - fk_log_survival_diff, dm, log_q_ratio);
         ensure!(!log_acc.is_nan(), "NaN cluster move acceptance");
-        if log_acc >= 0. || rng.random::<f64>() < log_acc.exp() {
+        if accept_log_ratio(log_acc, rng) {
             self.solv.commit(update);
             self.pair_count += dp;
             self.like_sum += dl;
@@ -7452,9 +7468,9 @@ impl MorphMc {
             let update = self.solv.propose(&moves)?;
             let (dm, sums, n_entries, partners) = self.memory_delta(b0, new_b0);
             let de_total = update.delta + d_well + self.like.weight * dl + delta.dc_chem;
-            let log_acc = -de_total + fk_log_survival_diff + dm;
+            let log_acc = memory_core::log_ratio(de_total - fk_log_survival_diff, dm, 0.);
             ensure!(!log_acc.is_nan(), "NaN GCA acceptance");
-            if log_acc >= 0. || rng.random::<f64>() < log_acc.exp() {
+            if accept_log_ratio(log_acc, rng) {
                 self.solv.commit(update);
                 self.pair_count += delta.dp_well;
                 self.like_sum += dl;
@@ -7654,9 +7670,9 @@ impl MorphMc {
         let update = self.solv.propose(&moves)?;
         let (dm, sums, n_entries, contact_updates) = self.memory_delta_multi(&in_cluster, &moves);
         let de_total = update.delta + d_well + self.like.weight * dl + dc;
-        let log_acc = -de_total + fk_log_survival_diff + dm;
+        let log_acc = memory_core::log_ratio(de_total - fk_log_survival_diff, dm, 0.);
         ensure!(!log_acc.is_nan(), "NaN GCA acceptance");
-        if log_acc >= 0. || rng.random::<f64>() < log_acc.exp() {
+        if accept_log_ratio(log_acc, rng) {
             let moved_count = moves.len() as u64;
             self.solv.commit(update);
             self.pair_count += dp;

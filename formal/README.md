@@ -508,6 +508,46 @@ fraction), whose negative controls fail it: dropping the Hastings ratio moves th
 from 0.560 to 0.623, and letting the library include the moved body's own contacts (so that
 it is no longer a function of `z`) halves the mean contact number (1.85 to 0.88).
 
+### Single-source memory and acceptance arithmetic
+
+Edit `ReversibleSampling/MemoryCore.lean`, **not** `../src/memory_core.rs`.
+Its generic definitions have two uses:
+
+- `PoissonMemory.lean` instantiates them over the reals. `birth_mixture` and
+  `memory_refresh_balance` use the shared intensity, and `memoryRate` uses the
+  shared total. `slot_product` turns accumulated log differences into the
+  product ratio. `core_acceptance` and `core_flow_balance` link the log-space
+  acceptance rule to `memory_joint_flow_balance` for positive densities.
+- The `F64` wrappers specialize the same definitions to `Float`. LeanFran emits
+  the Rust module used for both memory-delta paths and the local, docking,
+  FK and GCA accept/reject steps. Rust still supplies the energy and proposal
+  changes, including any FK survival correction. It skips drawing a uniform
+  variate for a nonnegative log ratio to preserve the existing random stream.
+
+Cargo builds the checked-in module with the pinned `leanfran` crate; it does
+not run Lean. For generation install **Lean 4.37.1** and **LeanFran 0.32.0**
+on `PATH` or unpack the Linux x86-64 release archives into `.bootstrap/` and
+`.bootstrap/leanfran/`, respectively, retaining their top-level directories.
+The mathlib project still uses **Lean 4.24.0** via `lean-toolchain`. Keep its
+`lake` on the proof path; the generator uses its own subprocess environment.
+
+From the repository root:
+
+```sh
+python3 formal/generate_memory.py          # after editing MemoryCore.lean
+python3 formal/generate_memory.py --check  # byte comparison only
+python3 formal/check.py --codegen          # comparison + proofs + hash receipt
+cargo test --locked --test memory_core
+```
+
+The proof-only `check.py` invocation does not require LeanFran. The combined
+check compiles the same source under both versions, not the same elaborated
+term. It trusts both compilers, LeanFran's translation and runtime, and the
+specialization to `f64`. It does not prove rounding bounds, PRNG behavior,
+geometry, proposal-density evaluation, cache maintenance or Rust control flow.
+The numerical oracle in `tests/memory_core.rs` compares accepted flows with
+independently calculated densities; it is not a floating-point proof.
+
 ### Finite memory as an auxiliary ensemble
 
 The sampler's memory (`MemorySettings`, `MorphMc::with_memory`) is a Poisson point process

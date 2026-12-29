@@ -18,6 +18,18 @@ from benchmark_polymorph_nucleation import read_last_jsonl  # noqa: E402
 
 ROOT = Path("/vast/xvg/crystal-inductive")
 
+# Historical nucleation proposal mix, with the corrected marked-memory sampler.
+DOCK = """
+--dock-probability 0.25 --dock-sigma-translation 0.25
+--dock-sigma-rotation-degrees 2.5 --dock-uniform-weight 0.5
+--dock-library-gap 2.8 --dock-library-beta 0.15
+--surface-prior-samples 64 --surface-prior-beta 0.3
+--memory-only --memory-lambda-N 32 --memory-lambda-floor 1
+--memory-lambda-prior 16 --memory-death 0.01
+--memory-sigma-translation 0.25 --memory-sigma-rotation-degrees 2.5
+--memory-floor-sigma 30 --memory-refresh-per-sweep 2
+""".split()
+
 
 def launch(args):
     results = json.loads((args.pilot / "results.json").read_text())
@@ -43,6 +55,8 @@ def launch(args):
         source = next(iter(results[name]["runs"]))
         shape = (args.pilot / name / source / "shape.json").read_bytes()
         cmd = command(args, out, model)
+        if args.dock:
+            cmd.extend(DOCK)
         jobs.append((out, shape, model, cmd))
     running = []
     for out, shape, model, cmd in jobs:
@@ -148,6 +162,9 @@ def main():
     start.add_argument("--pilot", type=Path, default=ROOT / "mc/orientation-1")
     start.add_argument("--binary", type=Path, default=ROOT / "target/release/morph-mc")
     start.add_argument("--targets", nargs="+")
+    start.add_argument(
+        "--dock", action="store_true", help="enable Poisson memory docking"
+    )
     start.add_argument("--seed", type=int, default=1)
     start.add_argument("--sweeps", type=int, default=1000000)
     start.add_argument("--sample-every", type=int, default=500)

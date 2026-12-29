@@ -879,3 +879,50 @@ OPENBLAS_NUM_THREADS=1 /vast/xvg/venvs/crystal-ml/bin/python tools/inductive/ori
 Use an existing section 20 baseline and a fresh output directory. The fold JSON
 files record training counts and weights. `results.json` includes calibration,
 block estimates, paired B3 differences, model parameters and per-seed outcomes.
+
+## 22. Matched-B2 interface size and docking experiment
+
+Keep the section 21 orientation and wedge terms frozen. Replace the constant
+body-pair offset by `-reward * n` for `n` atom pairs within 4 A (subtract half
+the reward from each endpoint), raising the absolute pair cap from 5 to 7 kT.
+Fit one scalar per source/recipe to the original B2 on the same unlabeled
+random poses, not to a native motif. This tests preference for larger
+interfaces, not a new chemical recognition model.
+
+Calibration (`redistributed-2`) uses two pools of 2M draws. Six independent
+validation blocks each use two pools of 500k and 50k triples per stratum.
+Columns below are reduced virials; uncertainties are block standard errors.
+
+| Source to recipe | Reward (kT) | Control B2 | Selective B2 | Selective B3 |
+|---|---:|---:|---:|---:|
+| 4ZC3 to 2CMP | 0.626 | -1.427 | -1.392 +/- 0.037 | 1.25 +/- 1.52 |
+| 2CMP to 4ZC3 | 0.632 | -1.523 | -1.574 +/- 0.036 | 1.91 +/- 3.18 |
+| 7BAF to 7BAE | 0.679 | -1.559 | -1.516 +/- 0.030 | -1.91 +/- 0.80 |
+| 7BAE to 7BAF | 0.721 | -1.495 | -1.460 +/- 0.028 | -0.52 +/- 1.40 |
+
+Single-atom-pair interfaces account for 42-47% of the positive Mayer weight
+before redistribution and 1.7-2.1% after. B3 is not matched and the estimates
+are noisy. A change in assembly need not be due to angular specificity alone.
+
+Seed 1, 256 bodies, 2800 uM, 1M sweeps, samples every 500. The existing
+`orientation-long-1` is the original local control. Use fresh output roots
+to reproduce the other three arms. Build from the corrected sampler (ae36081
+or later); do not reuse an older binary. Docking uses the monomer surface
+prior and corrected Poisson memory, not crystallographic poses.
+
+```bash
+D=/vast/xvg/crystal-inductive/mc
+P=/vast/xvg/venvs/crystal-ml/bin/python
+M=tools/inductive/orientation_mc.py
+export OPENBLAS_NUM_THREADS=1
+cargo build --release --locked --bin morph-mc --bin endpoint-virial
+$P tools/inductive/redistribute.py --bin "$PWD/target/release" \
+  --samples 2000000 --triples 50000 --out "$D/redistributed-2"
+$P "$M" launch --binary "$PWD/target/release/morph-mc" --dock --out-root "$D/orientation-dock-1"
+$P "$M" launch --binary "$PWD/target/release/morph-mc" --pilot "$D/redistributed-2" --out-root "$D/selective-local-1"
+$P "$M" launch --binary "$PWD/target/release/morph-mc" --pilot "$D/redistributed-2" --dock --out-root "$D/selective-dock-1"
+for arm in orientation-long-1 orientation-dock-1 selective-local-1 selective-dock-1; do
+  echo "$arm"
+  $P "$M" status --out-root "$D/$arm"
+done
+```

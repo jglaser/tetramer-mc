@@ -1,14 +1,13 @@
 import Mathlib
 
-/-! Count-level detailed balance of the Poisson-memory refresh.
+/-! Marked detailed balance of the Poisson-memory refresh.
 
 The memory refresh keeps each of the `n` current slots independently with probability `1 - δ`
 and adds `Poisson(δ Λ)` new slots. On counts this is the chain
 `n → n'` with probability `Σ_k Binom(n, 1 - δ)(k) Poi(δ Λ)(n' - k)` (`k` kept slots). Each term
 of this sum, weighted by the stationary `Poi(Λ)(n)`, is symmetric in `n` and `n'`, so the count
-chain is reversible for `Poi(Λ)`. (Given the counts, the kept slots are a uniformly random
-subset and the new slots are independent draws from `μ / Λ`; the symmetry of that mark part
-follows from exchangeability and is not formalized here.) -/
+chain is reversible for `Poi(Λ)`. Below we lift this to the density of each marked history,
+with kept slots represented once and discarded and newborn slots interchanged on reversal. -/
 
 open Finset
 
@@ -129,5 +128,107 @@ theorem count_detailed_balance (Λ δ : ℝ) (n n' : ℕ) :
   have hk : k ≤ min n' n := Nat.lt_succ_iff.mp (mem_range.mp hk)
   exact (flow_term_symmetric Λ δ (le_of_le_of_eq (hk.trans (min_le_right _ _)) rfl)
     (hk.trans (min_le_left _ _)))
+
+section Marks
+
+variable {M : Type*}
+
+/-- Density of independent marks, including repeated values with multiplicity. -/
+noncomputable def marks (p : M → ℝ) (ms : List M) : ℝ := (ms.map p).prod
+
+/-- Every choice of survivor indices has the same density after grouping by fate. -/
+theorem marks_group (p : M → ℝ) {ms kept lost : List M} (h : ms.Perm (kept ++ lost)) :
+    marks p ms = marks p kept * marks p lost := by
+  unfold marks
+  rw [(h.map p).prod_eq, List.map_append, List.prod_append]
+
+/-- Selecting a component by its rate then drawing its mark gives the intensity divided
+by the total rate. The last sum has one component per directed contact, including N = 0. -/
+theorem birth_mixture (floorRate priorRate rate : ℝ) (F P : M → ℝ)
+    (contacts : List (M → ℝ)) (m : M) :
+    let Λ := memoryRate floorRate priorRate rate contacts.length
+    floorRate / Λ * F m + priorRate / Λ * P m +
+        (contacts.map (fun K => rate / Λ * K m)).sum =
+      (floorRate * F m + priorRate * P m + rate * (contacts.map (fun K => K m)).sum) / Λ := by
+  intro Λ
+  have h (ks : List (M → ℝ)) :
+      (ks.map (fun K => rate / Λ * K m)).sum =
+        rate / Λ * (ks.map (fun K => K m)).sum := by
+    induction ks with
+    | nil => simp
+    | cons a ks ih => simp only [List.map_cons, List.sum_cons, ih, mul_add]
+  rw [h]
+  ring
+
+/-- The marked Poisson law is exactly the weight used by physical moves, relative to
+the unordered configuration reference measure (the factorial cancels at fixed memory). -/
+theorem marked_weight (Λ : ℝ) (hΛ : 0 < Λ) (μ : M → ℝ) (ms : List M) :
+    poi Λ ms.length * marks (fun m => μ m / Λ) ms =
+      Real.exp (-Λ) * marks μ ms / ms.length.factorial := by
+  have h : marks (fun m => μ m / Λ) ms = marks μ ms / Λ ^ ms.length := by
+    induction ms with
+    | nil => simp [marks]
+    | cons a ms ih =>
+      simp only [marks, List.map_cons, List.prod_cons, List.length_cons, pow_succ] at *
+      rw [ih]
+      ring
+  rw [h, poi]
+  field_simp
+
+/-- Joint density on a thinning history. Conditional on the counts the survivor subset
+is uniform, so group the i.i.d. old marks into kept and discarded lists. The reference
+measure uses one copy of the common marks (not two independent copies on a diagonal).
+`birth` is kept separate from the stationary density `p` to expose the matching condition. -/
+noncomputable def markedFlow (Λ δ : ℝ) (p birth : M → ℝ) (kept lost born : List M) : ℝ :=
+  poi Λ (kept ++ lost).length * marks p (kept ++ lost) *
+    (keep δ (kept ++ lost).length kept.length * poi (δ * Λ) born.length * marks birth born)
+
+/-- Detailed balance pointwise in all three groups of marks, for any mark space.
+Reversal swaps lost and born and leaves the common marks unchanged. -/
+theorem marked_detailed_balance (Λ δ : ℝ) (p : M → ℝ) (kept lost born : List M) :
+    markedFlow Λ δ p p kept lost born = markedFlow Λ δ p p kept born lost := by
+  have h := flow_term_symmetric Λ δ
+    (Nat.le_add_right kept.length lost.length) (Nat.le_add_right kept.length born.length)
+  simp only [Nat.add_sub_cancel_left] at h
+  simp only [markedFlow, List.length_append, marks, List.map_append, List.prod_append]
+  linear_combination (kept.map p).prod * (lost.map p).prod * (born.map p).prod * h
+
+/-- Instantiate the refresh with the sampler's floor/prior/directed-contact draw,
+against the normalized intensity used in the physical-move weight. -/
+theorem memory_refresh_balance (floorRate priorRate rate δ : ℝ) (F P : M → ℝ)
+    (contacts : List (M → ℝ)) (kept lost born : List M) :
+    let Λ := memoryRate floorRate priorRate rate contacts.length
+    let p := fun m => (floorRate * F m + priorRate * P m +
+      rate * (contacts.map (fun K => K m)).sum) / Λ
+    let draw := fun m => floorRate / Λ * F m + priorRate / Λ * P m +
+      (contacts.map (fun K => rate / Λ * K m)).sum
+    markedFlow Λ δ p draw kept lost born = markedFlow Λ δ p draw kept born lost := by
+  intro Λ p draw
+  have heq : draw = p := funext (birth_mixture floorRate priorRate rate F P contacts)
+  rw [heq]
+  exact marked_detailed_balance Λ δ p kept lost born
+
+/-- The empty-to-singleton history already forces equality of the birth and target
+mark densities. A clash filter applied only to births cannot preserve this balance. -/
+theorem birth_law_necessary (Λ δ : ℝ) (hΛ : 0 < Λ) (hδ : 0 < δ) (p birth : M → ℝ)
+    (balance : ∀ m, markedFlow Λ δ p birth [] [] [m] = markedFlow Λ δ p birth [] [m] []) :
+    birth = p := by
+  funext m
+  have h := balance m
+  have h' := marked_detailed_balance Λ δ p [] [] [m]
+  simp [markedFlow, marks, poi, keep] at h h'
+  have inner := mul_left_cancel₀ (Real.exp_pos (-Λ)).ne' (h.trans h'.symm)
+  exact mul_left_cancel₀ (mul_pos (Real.exp_pos _) (mul_pos hδ hΛ)).ne' inner
+
+end Marks
+
+/-- In the anchor frame, no non-rejected translational component can lie outside
+the search radius `max ‖centre‖ + cutoff`, even for a distant floor mark. -/
+theorem dock_reach {V : Type*} [NormedAddCommGroup V] (t centre : V) (radius cutoff : ℝ)
+    (hc : ‖centre‖ ≤ radius) (ht : ‖t - centre‖ ≤ cutoff) : ‖t‖ ≤ radius + cutoff := by
+  calc
+    ‖t‖ = ‖centre + (t - centre)‖ := by rw [add_sub_cancel]
+    _ ≤ ‖centre‖ + ‖t - centre‖ := norm_add_le _ _
+    _ ≤ radius + cutoff := add_le_add hc ht
 
 end ReversibleSampling.PoissonMemory

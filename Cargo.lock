@@ -1093,6 +1093,7 @@ dependencies = [
  "clap",
  "hoomd-gsd",
  "libc",
+ "libm",
  "rand",
  "rand_distr",
  "serde",

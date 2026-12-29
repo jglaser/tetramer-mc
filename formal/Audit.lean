@@ -118,3 +118,10 @@ import ReversibleSampling
 #print axioms ReversibleSampling.PoissonMemory.flow_term_closed_form
 #print axioms ReversibleSampling.PoissonMemory.flow_term_symmetric
 #print axioms ReversibleSampling.PoissonMemory.count_detailed_balance
+#print axioms ReversibleSampling.PoissonMemory.birth_mixture
+#print axioms ReversibleSampling.PoissonMemory.marks_group
+#print axioms ReversibleSampling.PoissonMemory.marked_weight
+#print axioms ReversibleSampling.PoissonMemory.marked_detailed_balance
+#print axioms ReversibleSampling.PoissonMemory.memory_refresh_balance
+#print axioms ReversibleSampling.PoissonMemory.birth_law_necessary
+#print axioms ReversibleSampling.PoissonMemory.dock_reach

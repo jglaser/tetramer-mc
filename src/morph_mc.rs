@@ -57,6 +57,24 @@ pub struct LikeCharge {
 /// between interacting bodies.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct ChemistryModel {
+    /// Standalone atom-type contributions in kT for d <= 3.5 and 3.5 < d <= 4 A.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub endpoint_weights: std::collections::BTreeMap<String, [f64; 2]>,
+    /// Offset per contacting body pair, then symmetric energy cap (zero disables cap).
+    #[serde(default)]
+    pub endpoint_offset: f64,
+    #[serde(default)]
+    pub endpoint_cap: f64,
+    /// Energy per unordered pair of neighbours, in equal bins of the COM angle cosine.
+    #[serde(default)]
+    pub endpoint_wedge: Vec<f64>,
+    /// Shared linear residual on pairs of directed interface patches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_orientation: Option<[f64; 8]>,
+    #[serde(skip)]
+    pub endpoint_roles: Vec<i8>,
+    #[serde(skip)]
+    pub endpoint_atoms: Vec<[f64; 2]>,
     /// Per-atom 8-bit chemistry flags (length = number of body atoms, or empty if disabled).
     pub flags: Vec<u8>,
     /// Feature weights [w_hb, w_chb, w_cl, w_wb, w_clash, w_upol, w_uchg] in kT.
@@ -229,6 +247,7 @@ pub fn compute_body_normals(centers: &[Vec3], vdw: &[f64]) -> Vec<Vec3> {
 /// Directed interface patch summary on body `a` from its contact with body `b`.
 #[derive(Clone, Debug, Default)]
 pub struct PatchContact {
+    pub interface: Option<Arc<EndpointPatch>>,
     /// Smooth 2.8 A surface burial sum `sum_{i in a} max_{j in b} max(0, 1 - g_{ij}/2.8)`.
     pub s: f64,
     /// Chemical complementarity gate `g_cos in [0, 1]` from contrastive cosine similarity `S_cos`.
@@ -238,6 +257,37 @@ pub struct PatchContact {
     pub u: Vec3,
     /// Per-atom 2.8 A burial weights `u_i^(a,b)` on body `a` (present when `s > 0.5` and `has_junction()`).
     pub u6: Option<Arc<[f64]>>,
+}
+
+/// Contact-pair averages, expressed in the frame of the central molecule.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EndpointPatch {
+    center: Vec3,
+    normal: Vec3,
+    partner: Vec3,
+    matching: f64,
+}
+
+impl EndpointPatch {
+    pub fn features(&self, other: &Self) -> [f64; 8] {
+        use crate::math::dot;
+        let (a, b) = (self, other);
+        let d = sub(b.center, a.center);
+        let d2 = dot(d, d);
+        let near = (-d2 / 128.).exp();
+        let facing = 0.5 * dot(sub(a.normal, b.normal), d) / (1. + d2).sqrt();
+        let skew = dot(add(a.normal, a.partner), add(b.normal, b.partner));
+        [
+            dot(a.normal, b.normal),
+            dot(a.partner, b.partner),
+            0.5 * (dot(a.normal, b.partner) + dot(b.normal, a.partner)),
+            (1. - dot(a.normal, a.normal)) * (1. - dot(b.normal, b.normal)),
+            near,
+            facing,
+            near * skew,
+            a.matching * b.matching * dot(a.partner, b.partner),
+        ]
+    }
 }
 
 const CHEM_CAT: u8 = 0x01;
@@ -405,16 +455,141 @@ impl ChemistryModel {
     }
 
     pub fn has_cooperativity(&self) -> bool {
-        self.coop_weights.iter().any(|&w| w != 0.) || self.has_junction()
+        !self.endpoint_wedge.is_empty() || self.coop_weights.iter().any(|&w| w != 0.) || self.has_junction()
     }
 
     pub fn is_enabled(&self) -> bool {
-        !self.flags.is_empty()
-            && (self.weights.iter().any(|&w| w != 0.)
-                || self.has_solvation()
-                || self.has_cooperativity()
-                || self.has_cosine()
-                || self.has_hofmeister())
+        !self.endpoint_atoms.is_empty() || (!self.flags.is_empty() && self.legacy_enabled())
+    }
+
+    fn legacy_enabled(&self) -> bool {
+        self.weights.iter().any(|&w| w != 0.)
+            || self.has_solvation()
+            || self.coop_weights.iter().any(|&w| w != 0.)
+            || self.has_junction()
+            || self.has_cosine()
+            || self.has_hofmeister()
+    }
+
+    pub fn prepare_endpoints(&mut self, shape: &crate::geometry::Shape) -> Result<()> {
+        ensure!(
+            !self.legacy_enabled()
+                && self.universal_g_anchors.is_empty()
+                && self.universal_f_mean.is_empty(),
+            "endpoint weights require standalone chemistry"
+        );
+        ensure!(
+            self.endpoint_offset.is_finite()
+                && self.endpoint_cap.is_finite()
+                && self.endpoint_cap >= 0.
+                && self.endpoint_wedge.iter().all(|v| v.is_finite())
+                && shape.atom_names.len() == shape.atoms.len()
+                && self.endpoint_weights.values().flatten().all(|v| v.is_finite()),
+            "endpoint chemistry requires atom names and finite weights"
+        );
+        self.endpoint_atoms.clear();
+        self.endpoint_roles.clear();
+        if let Some(w) = self.endpoint_orientation {
+            ensure!(
+                !self.endpoint_wedge.is_empty() && w.iter().all(|x| x.is_finite()),
+                "orientation residual requires a wedge and finite coefficients"
+            );
+        }
+        for (res, _, atom) in &shape.atom_names {
+            let kind = match (res.as_str(), atom.as_str()) {
+                ("LYS", "NZ") | ("ARG", "NE" | "NH1" | "NH2") => "+",
+                ("ASP", "OD1" | "OD2") | ("GLU", "OE1" | "OE2") => "-",
+                (_, "SE") => "Se",
+                (_, a) if a.starts_with(['C', 'S']) => "C",
+                (_, a) => a.get(..1).unwrap_or(""),
+            };
+            let w = self.endpoint_weights.get(kind).ok_or_else(|| {
+                anyhow::anyhow!("missing endpoint type for {res}:{atom}")
+            })?;
+            self.endpoint_atoms.push(*w);
+            self.endpoint_roles.push(match kind {
+                "+" => 1,
+                "-" => -1,
+                "C" => 2,
+                _ => 0,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn endpoint_energy(
+        &self,
+        centers: &[Vec3],
+        grid: &BallGrid,
+        active: &[(usize, Vec3)],
+    ) -> Option<f64> {
+        self.endpoint_contact(centers, grid, active, None).map(|v| v.0)
+    }
+
+    /// Active atoms of A are in B's frame; the rotation maps A vectors to B.
+    pub fn endpoint_contact(
+        &self,
+        centers: &[Vec3],
+        grid: &BallGrid,
+        active: &[(usize, Vec3)],
+        geometry: Option<(&[Vec3], crate::math::Mat3)>,
+    ) -> Option<(f64, [EndpointPatch; 2])> {
+        let mut energy = 0.;
+        let mut count = 0usize;
+        let mut patches = [EndpointPatch::default(); 2];
+        for &(i, y) in active {
+            for j in grid.near(&y) {
+                let [x, y, z] = sub(y, centers[j]);
+                let d2 = x * x + y * y + z * z;
+                if d2 <= 16. {
+                    count += 1;
+                    let shell = usize::from(d2 > 3.5 * 3.5);
+                    energy += self.endpoint_atoms[i][shell] + self.endpoint_atoms[j][shell];
+                    if let Some((normals, _)) = geometry {
+                        for (patch, k) in patches.iter_mut().zip([i, j]) {
+                            patch.center = add(patch.center, centers[k]);
+                            patch.normal = add(patch.normal, normals[k]);
+                        }
+                        patches[0].matching += match self.endpoint_roles[i] * self.endpoint_roles[j] {
+                            -1 | 4 => 1.,
+                            1 => -1.,
+                            _ => 0.,
+                        };
+                    }
+                }
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+        if let Some((_, r)) = geometry {
+            let inv = 1. / count as f64;
+            let matching = patches[0].matching * inv;
+            for patch in &mut patches {
+                patch.normal = scale(patch.normal, inv);
+                patch.center = scale(patch.center, inv);
+                patch.matching = matching;
+            }
+            patches[0].partner = matvec(transpose(r), patches[1].normal);
+            patches[1].partner = matvec(r, patches[0].normal);
+        }
+        energy += self.endpoint_offset;
+        if self.endpoint_cap > 0. {
+            energy = energy.clamp(-self.endpoint_cap, self.endpoint_cap);
+        }
+        Some((energy, patches))
+    }
+
+    fn endpoint_angle(&self, a: &PatchContact, b: &PatchContact) -> f64 {
+        let n = self.endpoint_wedge.len();
+        let cos = crate::math::dot(a.u, b.u) / (norm(a.u) * norm(b.u));
+        let bin = ((cos + 1.) * 0.5 * n as f64) as usize;
+        let mut e = self.endpoint_wedge[bin.min(n - 1)];
+        if let Some(weights) = self.endpoint_orientation {
+            let f = a.interface.as_ref().unwrap().features(b.interface.as_ref().unwrap());
+            e += weights.iter().zip(f).map(|(w, x)| w * x).sum::<f64>();
+        }
+        e
     }
 
     pub fn has_hofmeister(&self) -> bool {
@@ -1767,6 +1942,9 @@ impl ChemistryModel {
             return 0.;
         }
 
+        if !self.endpoint_atoms.is_empty() {
+            return self.endpoint_energy(centers, grid, &active_a).unwrap_or(0.);
+        }
         let has_solv = self.has_solvation();
         let has_cos = self.has_cosine();
         let has_hof = self.has_hofmeister();
@@ -2113,6 +2291,18 @@ fn quat_abs_dot(a: [f64; 4], b: [f64; 4]) -> f64 {
         .min(1.0)
 }
 
+fn rotation_haar_jacobian(theta: f64) -> f64 {
+    if theta == 0. { 1. } else { (0.5 * theta / (0.5 * theta).sin()).powi(2) }
+}
+
+// Outside this support a docking draw is a rejection, not a resample.
+const DOCK_TRANSLATION_SIGMAS: f64 = 10.;
+
+fn dock_reach(comps: &[(Pose, f64)], st: f64) -> f64 {
+    // Floor marks need not be anywhere near the contact shell.
+    comps.iter().map(|(c, _)| norm(c.position)).fold(0., f64::max) + DOCK_TRANSLATION_SIGMAS * st
+}
+
 /// Rotation matrix mapping unit vector `u` to unit vector `v`.
 fn rotation_between_unit(u: Vec3, v: Vec3) -> [[f64; 3]; 3] {
     let dot = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]).clamp(-1.0, 1.0);
@@ -2149,26 +2339,20 @@ impl MemorySettings {
         let (st, sr) = (self.sigma_translation, self.sigma_rotation);
         let d = sub(m.position, g.position);
         let t2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if t2 > 144. * st * st {
-            return 0.;
-        }
         let cos_half = quat_abs_dot(m.orientation, g.orientation);
-        let min_cos_half = (6. * sr).cos();
-        if cos_half < min_cos_half {
-            return 0.;
-        }
         let theta = 2. * cos_half.acos();
-        if theta > 12. * sr {
-            return 0.;
-        }
-        let jac = if theta < 1e-8 {
+        let jac = rotation_haar_jacobian(theta);
+        let pi = std::f64::consts::PI;
+        // draw resamples only the rotation vector outside the injectivity ball.
+        // P(chi_3 < pi / sr) is the same for all centres, but not for the floor.
+        let z = pi / sr;
+        let mass = if z > 40. {
             1.
         } else {
-            theta * theta / (2. * (1. - theta.cos()))
+            libm::erf(z / 2f64.sqrt()) - (2. / pi).sqrt() * z * (-0.5 * z * z).exp()
         };
-        let pi = std::f64::consts::PI;
         let c = (2. * pi * st * st).powf(-1.5) * 8. * pi * pi * (2. * pi * sr * sr).powf(-1.5);
-        c * (-t2 / (2. * st * st) - theta * theta / (2. * sr * sr)).exp() * jac
+        c * (-t2 / (2. * st * st) - theta * theta / (2. * sr * sr)).exp() * jac / mass
     }
     fn floor(&self, m: Pose) -> f64 {
         let s2 = self.floor_sigma * self.floor_sigma;
@@ -2194,42 +2378,27 @@ impl MemorySettings {
         let n: f64 = rand_distr::Poisson::new(mean).expect("finite mean").sample(rng);
         n as usize
     }
-    /// Exact draw from mu_x / Lambda(x) given the contact entries of x and the prior,
-    /// rejection-sampling any draw that causes a monomer-monomer hard-core overlap with
-    /// the anchor body at the origin (`tree.overlaps(&placed_id, &Placed::new(m))`).
+    /// Draw from mu_x / Lambda(x). Slots are auxiliary marks, not physical poses:
+    /// conditioning on sterics here would change the density used by memory_delta.
     fn draw(
         &self,
         rng: &mut StdRng,
         entries: &[Pose],
         prior: &[(Pose, f64)],
-        tree: &SphereTree,
     ) -> Pose {
         let normal = |rng: &mut StdRng| -> f64 { StandardNormal.sample(rng) };
-        let identity = Pose {
-            position: [0.; 3],
-            orientation: [1., 0., 0., 0.],
-        };
-        let placed_id = Placed::new(identity);
         let total = self.total(entries.len());
         let u = rng.random::<f64>() * total;
         let use_floor = u < self.lambda_floor || (entries.is_empty() && prior.is_empty());
         let use_prior = !use_floor && u < self.lambda_floor + self.lambda_prior && !prior.is_empty();
         if use_floor || (!use_prior && entries.is_empty()) {
-            let mut last = identity;
-            for _ in 0..64 {
-                let position: Vec3 = std::array::from_fn(|_| self.floor_sigma * normal(rng));
-                let q: [f64; 4] = std::array::from_fn(|_| normal(rng));
-                let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
-                let cand = Pose {
-                    position,
-                    orientation: q.map(|x| x / n),
-                };
-                last = cand;
-                if !tree.overlaps(&placed_id, &Placed::new(cand)) {
-                    return cand;
-                }
-            }
-            return last;
+            let position: Vec3 = std::array::from_fn(|_| self.floor_sigma * normal(rng));
+            let q: [f64; 4] = std::array::from_fn(|_| normal(rng));
+            let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
+            return Pose {
+                position,
+                orientation: q.map(|x| x / n),
+            };
         }
         let g = if use_prior {
             let mut v = rng.random::<f64>();
@@ -2246,83 +2415,23 @@ impl MemorySettings {
             entries[rng.random_range(0..entries.len())]
         };
         let rg = rotation(g.orientation);
-        let mut last = g;
-        for attempt in 0..32 {
-            // Progressively shrink perturbation scale after initial full-sigma attempts
-            // so tight lock-and-key contacts (e.g. m1, m6 with ~0.04 A steric clearance)
-            // sample inside their narrow H-bond/salt-bridge well rather than selecting
-            // outward-displaced (+1.5 A) tail draws that break short-range H-bonds.
-            let s_scale = if attempt < 2 {
-                1.0
-            } else {
-                (0.75f64).powi((attempt - 1) as i32).max(0.08)
-            };
-            let w: Vec3 = loop {
-                let w: Vec3 =
-                    std::array::from_fn(|_| s_scale * self.sigma_rotation * normal(rng));
-                if norm(w) < std::f64::consts::PI {
-                    break w;
-                }
-            };
-            let theta = norm(w);
-            let e = if theta < 1e-12 {
-                [1., 0., 0., 0.]
-            } else {
-                let s = (theta / 2.).sin() / theta;
-                [(theta / 2.).cos(), w[0] * s, w[1] * s, w[2] * s]
-            };
-            let position: Vec3 = std::array::from_fn(|k| {
-                g.position[k] + s_scale * self.sigma_translation * normal(rng)
-            });
-            let cand = Pose {
-                position,
-                orientation: quaternion(matmul(rg, rotation(e))),
-            };
-            last = cand;
-            if !tree.overlaps(&placed_id, &Placed::new(cand)) {
-                return cand;
-            }
-        }
-        // Tight native contacts (e.g. m1, m6 with min_gap ~ 0.037 A) almost always clash under
-        // isotropic 0.5 A / 5 deg perturbations: draw a finer perturbation and retract along the
-        // outward separation vector until the monomer hard cores are clash-free.
         let w: Vec3 = loop {
-            let w: Vec3 = std::array::from_fn(|_| 0.10 * self.sigma_rotation * normal(rng));
+            let w: Vec3 = std::array::from_fn(|_| self.sigma_rotation * normal(rng));
             if norm(w) < std::f64::consts::PI {
                 break w;
             }
         };
         let theta = norm(w);
-        let e = if theta < 1e-12 {
+        let e = if theta == 0. {
             [1., 0., 0., 0.]
         } else {
             let s = (theta / 2.).sin() / theta;
             [(theta / 2.).cos(), w[0] * s, w[1] * s, w[2] * s]
         };
-        let r_cand = matmul(rg, rotation(e));
-        let q_cand = quaternion(r_cand);
-        let pos0: Vec3 =
-            std::array::from_fn(|k| g.position[k] + 0.10 * self.sigma_translation * normal(rng));
-        let gn = norm(g.position);
-        let n_out = if gn > 1e-8 {
-            scale(g.position, 1.0 / gn)
-        } else {
-            [1.0, 0.0, 0.0]
-        };
-        for step in 0..=32 {
-            let shift = 0.06 * (step as f64);
-            let cand = Pose {
-                position: add(pos0, scale(n_out, shift)),
-                orientation: q_cand,
-            };
-            if !tree.overlaps(&placed_id, &Placed::new(cand)) {
-                return cand;
-            }
+        Pose {
+            position: std::array::from_fn(|k| g.position[k] + self.sigma_translation * normal(rng)),
+            orientation: quaternion(matmul(rg, rotation(e))),
         }
-        if !tree.overlaps(&placed_id, &Placed::new(g)) {
-            return g;
-        }
-        last
     }
 }
 
@@ -2629,7 +2738,16 @@ impl MorphMc {
 
     /// Switch on the learned interface chemistry residual model.
     pub fn with_chemistry_model(mut self, mut chem: ChemistryModel) -> Result<Self> {
-        chem.hydrate_from_monomer(&self.tree.shape);
+        if chem.endpoint_weights.is_empty() {
+            ensure!(
+                chem.endpoint_orientation.is_none() && chem.endpoint_wedge.is_empty()
+                    && chem.endpoint_offset == 0. && chem.endpoint_cap == 0.,
+                "endpoint calibration requires endpoint weights"
+            );
+            chem.hydrate_from_monomer(&self.tree.shape);
+        } else {
+            chem.prepare_endpoints(&self.tree.shape)?;
+        }
         ensure!(
             chem.flags.is_empty() || chem.flags.len() == self.centers.len(),
             "chemistry model flags length ({}) does not match body atoms ({})",
@@ -4421,7 +4539,7 @@ impl MorphMc {
         let entries = self.library(usize::MAX);
         let n0 = MemorySettings::poisson(rng, s.total(entries.len()));
         let slots: Vec<Pose> = (0..n0)
-            .map(|_| s.draw(rng, &entries, &prior, &self.tree))
+            .map(|_| s.draw(rng, &entries, &prior))
             .collect();
         let prior_values = slots.iter().map(|&m| s.prior_value(&prior, m)).collect();
         let slot_energies = slots
@@ -4507,7 +4625,7 @@ impl MorphMc {
         let placed_id = Placed::new(identity);
         let births = MemorySettings::poisson(rng, s.death * s.total(entries.len()));
         for _ in 0..births {
-            let m = s.draw(rng, &entries, &prior, &self.tree);
+            let m = s.draw(rng, &entries, &prior);
             sums.push(entries.iter().map(|&g| s.kernel(m, g)).sum());
             prior_values.push(s.prior_value(&prior, m));
             let e_slot = if self.tree.overlaps(&placed_id, &Placed::new(m)) {
@@ -4895,6 +5013,10 @@ impl MorphMc {
                 }
                 let phi_bc2 = self.chem.coop_eff_phi(pb_c2);
                 let u_bc2 = pb_c2.u;
+                if !self.chem.endpoint_wedge.is_empty() {
+                    e_coop += self.chem.endpoint_angle(pb_c1, pb_c2);
+                    continue;
+                }
                 if phi_bc1 > 0.0 && phi_bc2 > 0.0 {
                     let psi_b = ChemistryModel::coop_psi(u_bc1, u_bc2);
                     let wedge_b = phi_bc1 * phi_bc2 * psi_b;
@@ -4977,6 +5099,10 @@ impl MorphMc {
                     continue;
                 }
                 let phi_cd = self.chem.coop_eff_phi(p_cd);
+                if !self.chem.endpoint_wedge.is_empty() {
+                    e_coop += self.chem.endpoint_angle(pc_c, p_cd);
+                    continue;
+                }
                 if phi_cb > 0.0 && phi_cd > 0.0 {
                     let psi_c = ChemistryModel::coop_psi(u_cb, p_cd.u);
                     let wedge_c = phi_cb * phi_cd * psi_c;
@@ -5163,6 +5289,10 @@ impl MorphMc {
             for idx1 in 0..active.len() {
                 let (j, phi_ij, u_ij) = active[idx1];
                 for &(k, phi_ik, u_ik) in &active[idx1 + 1..] {
+                    if !self.chem.endpoint_wedge.is_empty() {
+                        e_coop += self.chem.endpoint_angle(&mat[i][j], &mat[i][k]);
+                        continue;
+                    }
                     if phi_ij > 0.0 && phi_ik > 0.0 {
                         let psi_i = ChemistryModel::coop_psi(u_ij, u_ik);
                         let wedge_i = phi_ij * phi_ik * psi_i;
@@ -5500,9 +5630,9 @@ impl MorphMc {
             return uniform;
         }
         let lw_base = (1. - u).ln() - ((anchors as f64) * w_sum).ln();
-        let max_anchor_dist = 2. * self.tree.bound + self.contact_gap.unwrap_or(6.) + 10. * st;
+        let max_anchor_dist = dock_reach(comps, st);
         let max_d2 = max_anchor_dist * max_anchor_dist;
-        let max_t2 = 100. * st * st;
+        let max_t2 = (DOCK_TRANSLATION_SIGMAS * st).powi(2);
         let inv_2st2 = 1. / (2. * st * st);
         let inv_2sr2 = 1. / (2. * sr * sr);
         for a in self.body_grid.near_within(&x.position, max_anchor_dist) {
@@ -5526,11 +5656,7 @@ impl MorphMc {
                 let cos_half = quat_abs_dot(c.orientation, qrel);
                 let theta = 2. * cos_half.acos();
                 // Exponential coordinates: Haar factor theta^2 / (2 (1 - cos theta)).
-                let jac = if theta < 1e-8 {
-                    1.
-                } else {
-                    theta * theta / (2. * (1. - theta.cos()))
-                };
+                let jac = rotation_haar_jacobian(theta);
                 terms.push(
                     lw_base + w_c.ln() + norm_t - t2 * inv_2st2 + norm_r
                         - theta * theta * inv_2sr2
@@ -5633,10 +5759,12 @@ impl MorphMc {
                 z * d.sigma_rotation
             });
             let theta = norm(w);
-            if theta >= std::f64::consts::PI {
+            if theta >= std::f64::consts::PI
+                || norm(sub(t, c.position)) > DOCK_TRANSLATION_SIGMAS * d.sigma_translation
+            {
                 return Ok(false);
             }
-            let e = if theta < 1e-12 {
+            let e = if theta == 0. {
                 [1., 0., 0., 0.]
             } else {
                 let s = (theta / 2.).sin() / theta;
@@ -5735,6 +5863,10 @@ impl MorphMc {
 
     /// Directed hydration-collar patch contacts `(patch_p_from_q, patch_q_from_p)` between pose `p` and pose `q`.
     pub fn patch_pair_between(&self, p: Pose, q: Pose) -> (PatchContact, PatchContact) {
+        if !self.chem.endpoint_atoms.is_empty() {
+            let (_, _, a, b) = self.well_chem_and_patch_between_inner(p, q, true);
+            return (a, b);
+        }
         let has_cos = self.chem.has_cosine();
         let cut_patch = 8.0;
         let reach = 2. * self.tree.bound + cut_patch;
@@ -5839,6 +5971,7 @@ impl MorphMc {
                 None
             };
             PatchContact {
+                interface: None,
                 s,
                 g_cos,
                 u: [v[0] / vn, v[1] / vn, v[2] / vn],
@@ -5863,7 +5996,13 @@ impl MorphMc {
                 PatchContact::default(),
             );
         }
-        let max_chem_cut = if need_patch { 8.0 } else { 6.6 };
+        let max_chem_cut = if !self.chem.endpoint_atoms.is_empty() {
+            4.0
+        } else if need_patch {
+            8.0
+        } else {
+            6.6
+        };
         let well_reach = if self.well.width > 0.0 {
             2. * self.tree.bound + self.well.width
         } else {
@@ -5903,6 +6042,28 @@ impl MorphMc {
             return (0, 0., PatchContact::default(), PatchContact::default());
         }
 
+        if !self.chem.endpoint_atoms.is_empty() {
+            let geometry = (need_patch && self.chem.endpoint_orientation.is_some())
+                .then_some((self.body_normals.as_slice(), r_rel));
+            let contact = self.chem.endpoint_contact(
+                &self.centers, &self.template_grid, &active_a, geometry,
+            );
+            let patch = |u, k: usize| match contact {
+                Some((_, patches)) if need_patch => PatchContact {
+                    s: 1.,
+                    u,
+                    interface: geometry.map(|_| Arc::new(patches[k])),
+                    ..Default::default()
+                },
+                _ => PatchContact::default(),
+            };
+            return (
+                self.well_pair_between(p, q),
+                contact.map_or(0., |v| v.0),
+                patch(q_in_p, 0),
+                patch(t_rel, 1),
+            );
+        }
         let mut well_count = 0usize;
         let mut any_chem = false;
         let mut any_patch = false;
@@ -6368,9 +6529,9 @@ impl MorphMc {
             - 1.5 * (2. * std::f64::consts::PI * sr * sr).ln();
         let mut terms = Vec::new();
         let lw_base = (1. - u).ln() - ((spectators.len() as f64) * w_sum).ln();
-        let max_anchor_dist = 2. * self.tree.bound + self.contact_gap.unwrap_or(6.) + 10. * st;
+        let max_anchor_dist = dock_reach(comps, st);
         let max_d2 = max_anchor_dist * max_anchor_dist;
-        let max_t2 = 100. * st * st;
+        let max_t2 = (DOCK_TRANSLATION_SIGMAS * st).powi(2);
         let inv_2st2 = 1. / (2. * st * st);
         let inv_2sr2 = 1. / (2. * sr * sr);
         for a in self.body_grid.near_within(&x.position, max_anchor_dist) {
@@ -6393,11 +6554,7 @@ impl MorphMc {
                 }
                 let cos_half = quat_abs_dot(c.orientation, qrel);
                 let theta = 2. * cos_half.acos();
-                let jac = if theta < 1e-8 {
-                    1.
-                } else {
-                    theta * theta / (2. * (1. - theta.cos()))
-                };
+                let jac = rotation_haar_jacobian(theta);
                 terms.push(
                     lw_base + w_c.ln() + norm_t - t2 * inv_2st2 + norm_r
                         - theta * theta * inv_2sr2
@@ -6664,10 +6821,12 @@ impl MorphMc {
                     z * d.sigma_rotation
                 });
                 let theta = norm(w);
-                if theta >= std::f64::consts::PI {
+                if theta >= std::f64::consts::PI
+                    || norm(sub(t, c.position)) > DOCK_TRANSLATION_SIGMAS * d.sigma_translation
+                {
                     return Ok(false);
                 }
-                let e = if theta < 1e-12 {
+                let e = if theta == 0. {
                     [1., 0., 0., 0.]
                 } else {
                     let s = (theta / 2.).sin() / theta;
@@ -8009,6 +8168,32 @@ mod tests {
         assert!(*ca > 0.1, "contacts must carry weight: {ca}");
     }
 
+    #[test]
+    fn memory_births_follow_unconditioned_mixture() {
+        let mut rng = StdRng::seed_from_u64(281);
+        let s = MemorySettings {
+            lambda_floor: 1.,
+            lambda_prior: 1.,
+            lambda: 1.,
+            death: 0.1,
+            sigma_translation: 0.1,
+            sigma_rotation: 5f64.to_radians(),
+            floor_sigma: 0.1,
+        };
+        let g = Pose { position: [2., 0., 0.], orientation: [1., 0., 0., 0.] };
+        let p = Pose { position: [-2., 0., 0.], ..g };
+        let mut bins = [0; 6];
+        for _ in 0..30000 {
+            let m = s.draw(&mut rng, &[g], &[(p, 1.)]);
+            // For two unit balls the inner halves include steric clashes.
+            let x = m.position[0];
+            bins[[-2., -1., 0., 1., 2.].partition_point(|&t| t < x)] += 1;
+        }
+        assert!(bins.iter().all(|&n| (4600..5400).contains(&n)), "{bins:?}");
+        let tail = Pose { position: [3.3, 0., 0.], ..g };
+        assert!(s.kernel(tail, g) > 0.);
+    }
+
     /// Finite memory: with slot refreshes and library+memory docking, the x-marginal must
     /// equal the local-move distribution (three balls), and the cached kernel sums must equal
     /// a fresh evaluation.
@@ -8098,6 +8283,16 @@ mod tests {
             .with_contact_library(0.6)
             .unwrap();
             if with_memory {
+                // A floor slot can lie beyond the contact-shell search radius.
+                let far = Pose { position: [7., 0., 0.], ..start[0] };
+                let x = Pose { position: [4., 0., 0.], ..start[0] };
+                let comps = [(far, 1.)];
+                let log_q = mc.dock_log_density(1, x, &dock, &comps, 1., 0.);
+                assert!(log_q.is_finite());
+                assert_eq!(
+                    log_q,
+                    mc.dock_log_density_subset(&[false, true, false], x, &dock, &comps, 1., 0.)
+                );
                 mc = mc.with_memory(mem, prior.clone(), &mut rng).unwrap();
             }
             let mut h = vec![0u64; 3 * bins];
@@ -8292,6 +8487,65 @@ mod tests {
                 expect[k]
             );
         }
+    }
+
+    #[test]
+    fn endpoint_shells_use_absolute_distance_and_both_atom_types() {
+        let mut shape = Shape {
+            name: "endpoint".into(),
+            volume: 20.,
+            atom_names: vec![("LYS".into(), 1, "NZ".into()), ("ASP".into(), 2, "OD1".into())],
+            atoms: vec![
+                Atom { center: [-3., 0., 0.], radius: 1.55 },
+                Atom { center: [3., 0., 0.], radius: 1.52 },
+            ],
+        };
+        let mut chem: ChemistryModel = serde_json::from_str(
+            r#"{"weights":[0,0,0,0,0,0,0],"flags":[],"endpoint_weights":{"+":[1,2],"-":[-4,3]}}"#,
+        ).unwrap();
+        chem.prepare_endpoints(&shape).unwrap();
+        let centers: Vec<_> = shape.atoms.iter().map(|a| a.center).collect();
+        let pose = |x| Pose { position: [x, 0., 0.], orientation: [1., 0., 0., 0.] };
+        for (d, expected) in [(3.5, -3.), (3.51, 5.), (4., 5.), (4.01, 0.)] {
+            let (p, q) = (pose(0.), pose(6. + d));
+            assert_eq!(chem.pair_energy(&centers, 5., p, q), expected);
+            assert_eq!(chem.pair_energy(&centers, 5., q, p), expected);
+        }
+        chem.endpoint_offset = -1.;
+        chem.endpoint_cap = 2.;
+        chem.endpoint_wedge = vec![-0.5, 0.75];
+        assert_eq!(chem.pair_energy(&centers, 5., pose(0.), pose(9.5)), -2.);
+        assert_eq!(chem.pair_energy(&centers, 5., pose(0.), pose(10.1)), 0.);
+        let tree = SphereTree::new(shape.clone()).unwrap();
+        let wall = Container::new(25., &tree).unwrap();
+        let model = SolvationModel {
+            probe: 1.4,
+            pressure: 0.,
+            coefficients: vec![[0.; 3]],
+            atom_types: vec![0; 2],
+            gauss_convention: GaussConvention::PatchGaussBonnet,
+        };
+        let mc = MorphMc::new(
+            tree, wall, model, SquareWell { epsilon: 0., width: 0. },
+            vec![pose(-9.5), pose(0.), pose(9.5)], vec![false; 3],
+        ).unwrap().with_chemistry_model(chem.clone()).unwrap();
+        assert_eq!(mc.chem_energy(), -4.5);
+        assert_eq!(mc.recompute_chem(), -4.5);
+        assert_eq!(mc.well_and_chem_pairs(2, pose(9.5)).1, -2.5);
+        assert_eq!(mc.well_and_chem_pairs(2, pose(12.)).1, 0.);
+        // Flip only the outer molecule. The same two COM vectors and hard
+        // contacts now expose like instead of opposite charges on the right.
+        let mut oriented = chem.clone();
+        oriented.endpoint_wedge = vec![0.; 2];
+        oriented.endpoint_orientation = Some([0., 0., 0., 0., 0., 0., 0., 1.]);
+        let mc = mc.with_chemistry_model(oriented).unwrap();
+        let flipped = Pose { orientation: [0., 0., 0., 1.], ..pose(9.5) };
+        let residual = |p| mc.well_and_chem_pairs(2, p).1 - mc.chem_pair_between(pose(0.), p);
+        assert!((residual(pose(9.5)) + 1.).abs() < 1e-10);
+        assert!((residual(flipped) - 1.).abs() < 1e-10);
+        assert!((mc.chem_energy() - mc.recompute_chem()).abs() < 1e-10);
+        shape.atom_names.clear();
+        assert!(chem.prepare_endpoints(&shape).is_err());
     }
 
     /// Chemistry residual model: exact SE(3) invariance, pair symmetry E(A, B) == E(B, A),
@@ -8825,15 +9079,6 @@ mod tests {
                 },
             ),
         ];
-        let mem_s = MemorySettings {
-            lambda: 0.25,
-            lambda_prior: 3.0,
-            lambda_floor: 1e-4,
-            death: 0.05,
-            sigma_translation: 0.5,
-            sigma_rotation: 5f64.to_radians(),
-            floor_sigma: 20.0,
-        };
         for (name, nat) in nat_modes {
             let r_nat = rotation(nat.orientation);
             let mut best_sc = 999.0f64;
@@ -8868,18 +9113,6 @@ mod tests {
                 assert!(
                     best_w > 0.002,
                     "expected {name} prior weight not to be Boltzmann-crushed, got w={best_w:.5}"
-                );
-                let mut sum_draw_e = 0.0f64;
-                for _ in 0..64 {
-                    let drawn = mem_s.draw(&mut rng, &[nat], &[], &mc.tree);
-                    assert!(!mc.tree.overlaps(&placed_id, &Placed::new(drawn)));
-                    sum_draw_e += mc.pair_surrogate_energy(identity, drawn);
-                }
-                let mean_draw_e = sum_draw_e / 64.0;
-                println!("    {name} MemorySettings::draw mean_E = {mean_draw_e:+.2} kT");
-                assert!(
-                    mean_draw_e < -5.0,
-                    "expected annealed MemorySettings::draw around {name} to stay in attractive basin, got mean_E={mean_draw_e:+.2}"
                 );
             }
         }

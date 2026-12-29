@@ -49,7 +49,8 @@ record = {
     "source_sha256": {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files},
     "scope": "General measurable-state accept/reject balance; finite-density MH and "
              "measure-preserving deterministic-involution specializations; conditional "
-             "auxiliary marginal and hybrid invariance; nonnegative importance-weight "
+             "auxiliary marginal and hybrid invariance; marked Poisson memory refresh, "
+             "birth-law necessity, docking reach and joint physical-move balance; nonnegative importance-weight "
              "expectation, unbiased auxiliary-weight marginal, and randomized importance "
              "expectation identities; Poisson generating function, depletion mean/second "
              "moment/relative variance and concrete importance/marginal corollaries; "

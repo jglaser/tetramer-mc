@@ -57,7 +57,7 @@ def select(forms_dir, out):
     print(len({s["protein"] for s in sel}), "proteins,", len(sel), "entries")
 
 
-def one(args):
+def one(args, pair_counts=None):
     import gemmi
     path, pid = args
     try:
@@ -87,6 +87,10 @@ def one(args):
                 residues[key[:3]] = cra.residue.name
                 ra = (cra.residue.name, cra.atom.name)
                 kinds.append("+" if ra in POS else "-" if ra in NEG else "C" if cra.atom.element.name in ("C", "S") else "P")
+            if pair_counts is not None:
+                types = [kind if kind != "P" else cra.atom.element.name
+                         for kind, cra in zip(kinds, (c.partner1, c.partner2))]
+                pair_counts[(int(c.dist > 3.5), *sorted(types))] += 1
             k = "".join(sorted(kinds))
             pairs[k] += 1
             if k in ("PP", "+P", "-P", "+-") and c.dist <= 3.5:

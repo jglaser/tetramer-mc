@@ -638,3 +638,244 @@ Selection, at matched burial (decoys of the same conformer within 15%; real minu
 So this static estimate does not supply the missing term that suppresses large-interface
 poses. Limit: it cannot see whether side chains really freeze; the direct measurement is
 side-chain order (B-factors, missing atoms) at contacts versus the free surface.
+
+## 17. Paired polymorph ranking on unseen sequence clusters
+
+For two observed forms of one protein, score both under the polymer recipe, then
+score both under the salt recipe. The target is the reported form for each recipe.
+Unlike section 14's readback, the scorer gets one recipe at a time and need not
+reverse its choice. This is a ranking test, not a measured free-energy difference.
+
+`paired_rank.py` uses section 14's contacts, excluding representatives whose actual
+class disagrees with the form label and proteins with ambiguous or missing 30%
+clusters. 475 distinct-form pairs, 333 proteins, 301 sequence clusters. Five-fold
+cross-validation by cluster; equal total weight per cluster in fitting and reporting.
+The score is linear in lattice features times recipe features. Fit logistic regression
+on score differences in both candidate orders with training-fold RMS scaling.
+Intervals resample clusters of out-of-fold predictions 10,000 times without refitting.
+
+| Lattice features | Conditions | Accuracy per recipe | Both recipes correct |
+|---|---|---:|---:|
+| All | None | 50.0% | 0.0% |
+| Solvent fraction | Detailed | 65.7% | 65.7% |
+| Geometry | Class | 69.8% | 69.8% |
+| Geometry + chemistry | Class | 72.3% | 72.3% |
+| Geometry | Detailed | 70.6% | 67.8% |
+| Geometry + chemistry | Detailed | 71.1% | 64.6% |
+
+Geometry adds neighbour count and contact-atom and contact-pair counts per atom to
+solvent fraction. Chemistry adds carbon/sulfur and apolar-pair fractions, plus salt
+bridges, like-charge pairs and short polar pairs per residue. Detailed adds PEG
+percentage, salt molarity and pH to precipitant class (missing values: 0, 0, 7).
+
+The detailed model beats density by 5.5 percentage points (paired 95% interval
++1.4 to +9.5), but chemistry over geometry adds only 0.6 (-2.4 to +3.5).
+With class alone the chemistry gain is 2.5 (-0.8 to +5.8). Neither isolates a
+reliable chemical advantage. The unconditioned score must average 50% by design.
+With class alone the two targets are opposites, so this reduces to paired readback.
+The benchmark uses deposited structures, not independent monomers or generated
+lattices. It cannot show that a local Hamiltonian predicts nucleation, or that
+the unobserved alternative cannot grow under the same conditions.
+
+```
+D=/vast/xvg/crystal-inductive
+/vast/xvg/venvs/crystal-ml/bin/python tools/inductive/paired_rank.py \
+  "$D/pdbforms/table.json" "$D/condcontacts" "$D/condcontacts/paired_rank.json"
+```
+
+The output includes the fold and signed margins for each pair (polymer, salt;
+positive means the reported form ranked first).
+
+## 18. Local atom-pair ranking without lattice descriptors
+
+Same 475 pairs, 793 candidate structures, recipes, outer folds and cluster weighting as
+section 17. No solvent fraction, cell parameters or neighbour counts enter the score.
+Candidate poses are still required: these contact lists come from deposited crystals,
+not a blind search. Each model sums contributions over inter-molecular heavy-atom
+contacts in two shells (up to 3.5 A and above 3.5 through 4 A).
+
+| Recipe-dependent contribution | Accuracy (95% cluster interval) | Both correct | Log loss |
+|---|---:|---:|---:|
+| Shell alone | 58.3% (53.5-63.0) | 51.7% | 0.672 |
+| Shell + separate atom-type contributions | 64.5% (59.9-69.1) | 58.4% | 0.643 |
+| Above + unordered type-pair interaction | 64.0% (59.4-68.6) | 56.4% | 0.661 |
+
+Atom types add 6.2 percentage points (paired interval +1.8 to +10.7) over the
+two-shell baseline. Specific pairing adds -0.5 (-4.3 to +3.3) over separate atom
+terms. This supports a transferable change in which atoms touch, not necessarily
+partner specificity. The distance control is coarse; types also encode atom size
+and geometry. These differences are not estimates of the effect of solvent alone.
+
+`pair_energy.py` selects L2 regularization by four-fold cluster-held-out log loss
+inside each training fold. The output includes fold-specific dimensionless ranking
+energies, not physical free energies. Each row of `energy` corresponds to a `keys`
+entry (shell, type, type); dot it with `paired_rank.recipe` and sum over contacts.
+Lower scores rank first. Types are charged sites (+/- as in `condition_contacts`),
+C including S, and remaining elements by symbol. Endpoint models count both ends
+once per contact, including repeated contacts to the same atom.
+
+```
+D=/vast/xvg/crystal-inductive
+OPENBLAS_NUM_THREADS=1 /vast/xvg/venvs/crystal-ml/bin/python tools/inductive/pair_energy.py \
+  "$D/pdbforms/table.json" "$D/condcontacts" "$D/condcontacts/pair_energy.json"
+```
+
+## 19. Seedless cross-form endpoint pilot
+
+`endpoint_mc.py` exports the held-out fold's endpoint score for the target recipe.
+Half the diagonal type-pair score gives each endpoint weight; the exporter checks
+every off-diagonal sum. `morph-mc` assigns weights by residue and atom name at
+startup. This mode uses hard cores and the two absolute-distance shells only.
+The source NPZ supplies coordinates, radii and names, not its lattice or contacts.
+For each pair (4ZC3, 2CMP) and (7BAF, 7BAE), use the first monomer under the
+second recipe and vice versa. No seed, docking, repair, well or solvation.
+
+32 bodies, 2800 uM, snapshots every 500 sweeps. Each condition has a matched
+hard-only control. The conversion from ranking units to kT is unknown; 25 and
+100 are sensitivity tests, not inferred temperatures.
+
+| kT per ranking unit | Sweeps / seed | Mean contacting body pairs, range over four runs | Largest component, range of run maxima |
+|---:|---:|---:|---:|
+| 1 | 10000 / 1 | 0.10-0.40 | 2 |
+| 25 | 25000 / 2 | 0.40-1.60 | 2-3 |
+| 100 | 25000 / 2 | 12.18-20.72 | 5-8 |
+| hard only | 25000 / 2 | 0.34-0.42 | 2-4 |
+
+No sampled frame had two distinct contacting body pairs with matching relative
+poses (within 2 A and 10 degrees, allowing inverse transforms). At 100, many
+contacts persisted across snapshots but none repeated spatially: aggregation,
+not evidence of lattice order. The two proteins and short trajectories do not
+rule out nucleation elsewhere. Ranking two packed states does not calibrate
+binding versus the dispersed state. The pilot independently rescores each
+snapshot and compares it with the cached energy.
+
+```
+export CARGO_TARGET_DIR=/vast/xvg/crystal-inductive/target
+cargo build --release --bin morph-mc
+D=/vast/xvg/crystal-inductive
+for scale in 1 25 100; do
+  sweeps=25000; seed=2
+  if [ "$scale" = 1 ]; then sweeps=10000; seed=1; fi
+  /vast/xvg/venvs/crystal-ml/bin/python tools/inductive/endpoint_mc.py \
+    "$D" "$D/target/release/morph-mc" "$D/mc/endpoint-$scale" \
+    --targets 4ZC3:2CMP 7BAF:7BAE --scale "$scale" --sweeps "$sweeps" --seed "$seed"
+done
+```
+
+Use fresh output directories for reruns. `summary.json` gives per-run maxima;
+`contacts.json` in each run gives the frame-level counts.
+
+## 20. Calibrating the pair virial and learning a three-body residual
+
+`tools/inductive/virial.py` and `src/bin/endpoint-virial.rs`. Same four cross-form
+directions as section 19. Use reduced B2 = B2/B2hard and reduced B3 = B3/B2hard^2,
+where B2hard is half the orientation-averaged excluded volume of the actual shape.
+The working B2 target (-1.5), 10x endpoint scale and cap (5 kT) are experimental
+choices, not measured properties of these proteins.
+
+For a contacting pair (at least one heavy-atom distance <=4 A), add one offset to
+the summed endpoint energy, then clip to [-5,5] kT. The offset is solved separately
+for each monomer and recipe against 100,000 uniform poses, without lattice labels.
+No contact means zero energy. Offsets were -3.22 to -2.99 kT. Independent
+`pair-binding --virial 100000` checks gave B2* between -1.58 and -1.46, with
+0.97-2.65% of sampled attraction in the top ten poses, versus 98-100% at uncapped
+100x in section 19. This fixes average association by construction, not prediction.
+
+Each unordered pair of neighbours touching one monomer contributes a learned
+energy in one of eight equal bins of the cosine between centre vectors. Fit the
+log ratio of pair-only reference to observed angular frequencies (one pseudocount
+per bin), shifting the energy so the reference mean single-wedge Boltzmann
+multiplier is one. Each training cluster contributes once. Restore inverse
+operators from the harvested crystal contacts. The reference uses random
+non-overlapping triples weighted by all three pair Boltzmann factors, not an
+amorphous bulk trajectory. Folds 0 and 2 use 40 and 36 training clusters
+respectively; neither uses its test clusters or the pilot families for wedge fitting.
+The learned angular table is shared across recipes within each fold.
+
+| Source to recipe | B2* | Pair B3* | Change in B3* | Total B3* |
+|---|---:|---:|---:|---:|
+| 4ZC3 to 2CMP | -1.43 | 0.14 | -0.91 +/- 0.09 | -0.77 |
+| 2CMP to 4ZC3 | -1.52 | 0.03 | -0.77 +/- 0.09 | -0.74 |
+| 7BAF to 7BAE | -1.59 | -0.06 | -0.49 +/- 0.08 | -0.55 |
+| 7BAE to 7BAF | -1.52 | 0.19 | -0.46 +/- 0.07 | -0.27 |
+
+The table uses eight independent validation blocks, each with two pools of 15,000
+uniform poses and 12,000 triples per stratum. Standard errors reflect sampling
+only, not model uncertainty. Pair B3 integrates `-f12 f13 f23 / 3` with
+`f = exp(-U) - 1`, stratifying the two central bonds by overlap or contact.
+The correction integrates `-exp(-sum Uij) * (exp(-U3) - 1) / 3`. Sample two
+contacting arms and sum over three possible centres, correcting triple counting
+for closed triangles. The isolated pair sees no wedge. Hard-sphere check:
+B2* = 1, B3* = 0.629 versus 5/8.
+
+**No sustained order.** Two MC seeds (3, 4), 32 bodies, 2800 uM, 10,000 sweeps,
+sample every 500. Pair-only and cooperative runs averaged 7.43 and 7.38 body
+contacts; maximum clusters 11 and 13. Only one sampled frame had two copies
+of a relative pose (7BAF to 7BAE, cooperative, seed 3, sweep 8000). Lowering
+B3 with an angular term did not select a repeating lattice in these short runs.
+The term cannot distinguish different rotations of neighbours at the same angle.
+
+```
+D=/vast/xvg/crystal-inductive
+export CARGO_TARGET_DIR="$D/target" OPENBLAS_NUM_THREADS=1
+cargo build --release --bin endpoint-virial --bin morph-mc --bin pair-binding
+for seed in 3 4; do
+  /vast/xvg/venvs/crystal-ml/bin/python tools/inductive/virial.py \
+    "$D" "$D/target/release" "$D/mc/virial-pilot-$((seed-2))" --seed "$seed"
+done
+```
+
+Use new output paths for reruns. `results.json` arrays follow the four numeric
+columns above. The two runs reuse calibration and virial random streams; only
+the MC seeds differ. Each trajectory is independently rescored in Python.
+
+## 21. Orientation-dependent junctions at matched B2 and B3
+
+`tools/inductive/orientation.py` extends section 20's angle-only model. Each
+contact stores its centroid and the mean surface normals of both partners, in
+the central monomer's frame. A chemical match scores opposite charges and C/S
+pairs +1, like charges -1, otherwise 0, averaged over contacting atom pairs.
+Eight symmetric features compare two patches: central and partner normal dot
+products, their mixed dot product, joint normal dispersion, centroid proximity,
+convergence, proximity-weighted normal mismatch and chemistry-weighted partner
+alignment. Normal dispersion and proximity are local geometric proxies, not an
+explicit solvent calculation. None requires principal axes or a target lattice.
+
+Fit one L2-regularized linear energy per training fold, shared across proteins
+and recipes. Within each center-angle bin, fit the exponential tilt of section
+20's pair-weighted reference toward observed training junctions. Each cluster
+has equal weight. Retract training arms to remove hard clashes before extracting
+patches. Fold 0 used 1,109 matched junctions from 40 clusters; fold 2 used 1,201
+from 36. The pilot uses only the source monomer and the other form's recipe.
+As before, the deposited source conformation may retain its own lattice imprint.
+
+The pair Hamiltonian is unchanged. To compare orientational selectivity at
+similar overall attraction, add a single constant per wedge determined from
+unlabeled random triples of each source shape under its recipe, matching the
+angle-only B3. This calibration (offsets -0.60 to -0.46 kT) is not a universal
+constant or a fit to the observed lattice. The eight learned coefficients are
+never adjusted for a test protein. Independent validation blocks use common
+random numbers for the oriented and angle-only models.
+
+| Source to recipe | B2* | Oriented B3* | Change from angle-only B3* +/- SE |
+|---|---:|---:|---:|
+| 4ZC3 to 2CMP | -1.43 | -0.762 | +0.010 +/- 0.038 |
+| 2CMP to 4ZC3 | -1.52 | -0.731 | +0.014 +/- 0.023 |
+| 7BAF to 7BAE | -1.59 | -0.526 | +0.023 +/- 0.018 |
+| 7BAE to 7BAF | -1.52 | -0.279 | -0.009 +/- 0.015 |
+
+Same two MC seeds and settings as section 20: 7.43 mean contacts (angle-only
+7.38), largest component 7 (angle-only 13). No sampled frame in the eight
+oriented runs repeated a relative pose within 2 A and 10 degrees. No evidence
+of improved order in this small pilot; this does not estimate a nucleation rate.
+
+```
+D=/vast/xvg/crystal-inductive
+CARGO_TARGET_DIR="$D/target" cargo build --release --bin endpoint-virial --bin morph-mc
+OPENBLAS_NUM_THREADS=1 /vast/xvg/venvs/crystal-ml/bin/python tools/inductive/orientation.py \
+  "$D/mc/virial-pilot-2" "$D/mc/orientation-1"
+```
+
+Use an existing section 20 baseline and a fresh output directory. The fold JSON
+files record training counts and weights. `results.json` includes calibration,
+block estimates, paired B3 differences, model parameters and per-seed outcomes.

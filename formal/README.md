@@ -536,12 +536,26 @@ sit on changed contacts, plus `e^{-λ ΔN}`.)
   `--dock-library-beta`) because the slots and their cached monomer pair energies belong to
   the frozen context `z`.
 - The refresh at fixed `x` is Poisson thinning (each slot dies with probability `δ`) and
-  superposition (`Poisson(δΛ)` births from `μ_x/Λ`). `PoissonMemory.lean` proves the count part
-  of its reversibility: `count_detailed_balance` (the chain `n → n'` with `k` kept slots,
-  `Binom(n, 1-δ)` times `Poi(δΛ)`, is reversible for `Poi(Λ)`), via the termwise symmetric
-  closed form `flow_term_closed_form`. The mark part (kept slots a uniform subset, new slots
-  i.i.d. from `μ_x/Λ`, symmetric by exchangeability) is argued, not formalized; nor is the
-  general Poisson-process measure theory.
+  superposition (`Poisson(δΛ)` births from `μ_x/Λ`). `PoissonMemory.lean` proves
+  `count_detailed_balance` and `memory_refresh_balance`. For each survivor count, group the
+  old marks into kept and lost (`marks_group`); reversal exchanges lost and born. The
+  joint density includes the common marks only once. `birth_mixture` identifies the draw
+  law and `marked_weight` connects it to the physical-move weight above. `birth_law_necessary`
+  shows that even empty-to-singleton balance fails pointwise if the birth density differs.
+
+Memory slots are **not** physical placements. `MemorySettings::draw` must not filter
+overlaps, shrink perturbations on retries, or retract marks. Physical moves still reject
+overlaps. The rotation vector is sampled conditional on norm below π; `kernel` divides
+by the corresponding chi-3 CDF and includes the exponential-map Haar Jacobian.
+In contrast, docking rejects out-of-support proposals (rotation ≥ π or translation
+offset > 10σ) as self-transitions, without resampling. `dock_reach` justifies searching
+out to the largest component radius plus 10σ, not just the contact shell.
+
+These are real-valued density identities for unordered slots, assuming normalized component
+densities, independent draws and correct proposal evaluation. They do not verify Rust,
+floating-point arithmetic, the Gaussian/Haar change of variables or general point-process
+measure theory. Each update is reversible; a fixed sequence of updates preserves the joint
+law but need not itself be reversible.
 
 Empirical check: `morph_mc::tests::memory_keeps_marginal` (three balls, three independent chains
 with and three without memory) agrees in all distance histograms and the contact number, with
@@ -549,12 +563,13 @@ smaller between-chain spread than the fixed-slot version; dropping the memory fa
 (contact bin 0.559 → 0.387). Memory remains kinetically "sticky" for remembered contacts (until
 their slots die); this changes autocorrelations, not the stationary law.
 
-Focused checks: `lake env lean PoissonMemoryAudit.lean` (`poisson-memory-audit.txt`).
+Focused checks: `lake build ReversibleSampling.PoissonMemory` followed by
+`lake env lean PoissonMemoryAudit.lean` (`poisson-memory-audit.txt`).
 
 Focused check: `lake build ReversibleSampling.FrozenContext`, then
 `lake env lean FrozenContextAudit.lean` (output in `frozen-context-audit.txt`: only `propext`,
 `Classical.choice` and `Quot.sound`). Both `FrozenContext` and `PoissonMemory` are also
-included in the root 103-theorem `Audit.lean` / `check.py` receipt.
+included in the root `Audit.lean` / `check.py` receipt.
 
 ### Fortuin--Kasteleyn rigid-cluster moves and surrogate-residual GCA
 
@@ -586,7 +601,7 @@ surrogate plus many-body morphometric solvation and 3-body vertex surface-field 
   invariant for the full target $\mu_{\mathrm{fk}}.\mathrm{withDensity}(\exp(-E_{\mathrm{res}}))$.
 
 Focused check: `lake build ReversibleSampling.FkClusterMove`, then
-`lake env lean FkClusterMoveAudit.lean` (and included in the 103-theorem `Audit.lean` / `check.py` receipt).
+`lake env lean FkClusterMoveAudit.lean` (and included in the `Audit.lean` / `check.py` receipt).
 
 ## Concrete implementation obligations
 

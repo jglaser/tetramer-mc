@@ -12,6 +12,7 @@ from scipy.optimize import brentq
 from scipy.spatial import cKDTree
 
 from endpoint_mc import export_model, load_monomer, run
+from virial_core import mayer_triangle, reduced_b2, reduced_b3, triplet
 
 
 N_BINS = 8
@@ -62,9 +63,8 @@ def boltz(e, offset, cap):
 
 
 def b2(bank, offset, cap):
-    return (
-        1
-        - (boltz(bank["energies"], offset, cap) - 1).sum() / bank["counts"][:, 0].sum()
+    return reduced_b2(
+        (boltz(bank["energies"], offset, cap) - 1).sum(), bank["counts"][:, 0].sum()
     )
 
 
@@ -116,7 +116,7 @@ def virials(bank, offset, cap, wedge, orientation=None):
         ab = boltz(a, offset, cap) if i else 0.0
         ac = boltz(b, offset, cap) if j else 0.0
         bc = np.where(kind == 0, 0.0, np.where(kind == 1, boltz(c, offset, cap), 1.0))
-        pair += mass * np.mean((ab - 1) * (ac - 1) * (bc - 1))
+        pair += mass * np.mean(mayer_triangle(ab, ac, bc))
         if i and j:
             bins = np.clip(
                 ((np.array([x, y, z]) + 1) * len(wedge) / 2).astype(int),
@@ -131,14 +131,14 @@ def virials(bank, offset, cap, wedge, orientation=None):
             triangle = kind == 1
             u3 = np.where(triangle, angles.sum(0), angles[0])
             correction = mass * np.mean(
-                ab * ac * bc * np.expm1(-u3) * np.where(triangle, 1.0, 3.0)
+                triplet(ab, ac, bc, u3, np.where(triangle, 1.0, 3.0))
             )
     return np.array(
         [
             b2(bank, offset, cap),
-            -4 * pair / 3,
-            -4 * correction / 3,
-            -4 * (pair + correction) / 3,
+            reduced_b3(pair),
+            reduced_b3(correction),
+            reduced_b3(pair + correction),
         ]
     )
 

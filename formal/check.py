@@ -15,7 +15,7 @@ import sys
 
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
-parser.add_argument("--codegen", action="store_true", help="also check the LeanFran Rust kernel")
+parser.add_argument("--codegen", action="store_true", help="also check generated Rust and NumPy")
 options = parser.parse_args()
 if options.codegen:
     subprocess.run([sys.executable, root / "generate_memory.py", "--check"], check=True)
@@ -45,7 +45,8 @@ for axioms in axiom_lists:
 
 files = ["lean-toolchain", "lakefile.toml", "lake-manifest.json", "check.py"]
 if options.codegen:
-    files += ["generate_memory.py", "../src/memory_core.rs"]
+    files += ["generate_memory.py", "../src/memory_core.rs", "../src/physics_core.rs",
+              "../tools/inductive/virial_core.py"]
 files += sorted(str(path.relative_to(root)) for path in
                 [*root.glob("*.lean"), *(root / "ReversibleSampling").glob("*.lean")])
 record = {
@@ -59,7 +60,8 @@ record = {
     "scope": "General measurable-state accept/reject balance; finite-density MH and "
              "measure-preserving deterministic-involution specializations; conditional "
              "auxiliary marginal and hybrid invariance; marked Poisson memory refresh, "
-             "birth-law necessity, docking reach and joint physical-move balance; nonnegative importance-weight "
+             "birth-law necessity, docking reach and joint physical-move balance; "
+             "endpoint symmetry, proposal and virial arithmetic; nonnegative importance-weight "
              "expectation, unbiased auxiliary-weight marginal, and randomized importance "
              "expectation identities; Poisson generating function, depletion mean/second "
              "moment/relative variance and concrete importance/marginal corollaries; "

@@ -14,6 +14,7 @@ use crate::{
     },
     memory_core,
     morphometry::BallGrid,
+    physics_core,
     solvation::{SolvationModel, SolvationState},
     spherical::Container,
 };
@@ -274,20 +275,20 @@ impl EndpointPatch {
         use crate::math::dot;
         let (a, b) = (self, other);
         let d = sub(b.center, a.center);
-        let d2 = dot(d, d);
-        let near = (-d2 / 128.).exp();
-        let facing = 0.5 * dot(sub(a.normal, b.normal), d) / (1. + d2).sqrt();
-        let skew = dot(add(a.normal, a.partner), add(b.normal, b.partner));
-        [
+        let f = physics_core::junction(
             dot(a.normal, b.normal),
             dot(a.partner, b.partner),
-            0.5 * (dot(a.normal, b.partner) + dot(b.normal, a.partner)),
-            (1. - dot(a.normal, a.normal)) * (1. - dot(b.normal, b.normal)),
-            near,
-            facing,
-            near * skew,
-            a.matching * b.matching * dot(a.partner, b.partner),
-        ]
+            dot(a.normal, b.partner),
+            dot(b.normal, a.partner),
+            dot(a.normal, a.normal),
+            dot(b.normal, b.normal),
+            dot(d, d),
+            dot(sub(a.normal, b.normal), d),
+            dot(add(a.normal, a.partner), add(b.normal, b.partner)),
+            a.matching,
+            b.matching,
+        );
+        [f.nn, f.pp, f.cross, f.rough, f.near, f.facing, f.skew, f.matching]
     }
 }
 
@@ -544,8 +545,9 @@ impl ChemistryModel {
                 let d2 = x * x + y * y + z * z;
                 if d2 <= 16. {
                     count += 1;
-                    let shell = usize::from(d2 > 3.5 * 3.5);
-                    energy += self.endpoint_atoms[i][shell] + self.endpoint_atoms[j][shell];
+                    let [a0, a1] = self.endpoint_atoms[i];
+                    let [b0, b1] = self.endpoint_atoms[j];
+                    energy += physics_core::atom_energy(d2, a0, a1, b0, b1);
                     if let Some((normals, _)) = geometry {
                         for (patch, k) in patches.iter_mut().zip([i, j]) {
                             patch.center = add(patch.center, centers[k]);
@@ -574,23 +576,21 @@ impl ChemistryModel {
             patches[0].partner = matvec(transpose(r), patches[1].normal);
             patches[1].partner = matvec(r, patches[0].normal);
         }
-        energy += self.endpoint_offset;
-        if self.endpoint_cap > 0. {
-            energy = energy.clamp(-self.endpoint_cap, self.endpoint_cap);
-        }
+        energy = physics_core::capped(energy, self.endpoint_offset, self.endpoint_cap);
         Some((energy, patches))
     }
 
     fn endpoint_angle(&self, a: &PatchContact, b: &PatchContact) -> f64 {
         let n = self.endpoint_wedge.len();
         let cos = crate::math::dot(a.u, b.u) / (norm(a.u) * norm(b.u));
-        let bin = ((cos + 1.) * 0.5 * n as f64) as usize;
-        let mut e = self.endpoint_wedge[bin.min(n - 1)];
-        if let Some(weights) = self.endpoint_orientation {
-            let f = a.interface.as_ref().unwrap().features(b.interface.as_ref().unwrap());
-            e += weights.iter().zip(f).map(|(w, x)| w * x).sum::<f64>();
-        }
-        e
+        let bin = physics_core::bin_position(cos, n as f64) as usize;
+        let base = self.endpoint_wedge[bin.min(n - 1)];
+        let Some([w0, w1, w2, w3, w4, w5, w6, w7]) = self.endpoint_orientation else {
+            return base;
+        };
+        let [f0, f1, f2, f3, f4, f5, f6, f7] =
+            a.interface.as_ref().unwrap().features(b.interface.as_ref().unwrap());
+        physics_core::wedge(base, w0, w1, w2, w3, w4, w5, w6, w7, f0, f1, f2, f3, f4, f5, f6, f7)
     }
 
     pub fn has_hofmeister(&self) -> bool {
@@ -2297,16 +2297,14 @@ fn accept_log_ratio(ratio: f64, rng: &mut StdRng) -> bool {
     ratio >= 0. || rng.random::<f64>() < memory_core::probability(ratio)
 }
 
-fn rotation_haar_jacobian(theta: f64) -> f64 {
-    if theta == 0. { 1. } else { (0.5 * theta / (0.5 * theta).sin()).powi(2) }
+fn dock_supported(dt: Vec3, theta: f64, st: f64) -> bool {
+    theta < std::f64::consts::PI
+        && physics_core::in_support(crate::math::dot(dt, dt), physics_core::translation_limit(st))
 }
-
-// Outside this support a docking draw is a rejection, not a resample.
-const DOCK_TRANSLATION_SIGMAS: f64 = 10.;
 
 fn dock_reach(comps: &[(Pose, f64)], st: f64) -> f64 {
     // Floor marks need not be anywhere near the contact shell.
-    comps.iter().map(|(c, _)| norm(c.position)).fold(0., f64::max) + DOCK_TRANSLATION_SIGMAS * st
+    comps.iter().map(|(c, _)| norm(c.position)).fold(0., f64::max) + physics_core::translation_limit(st)
 }
 
 /// Rotation matrix mapping unit vector `u` to unit vector `v`.
@@ -2347,7 +2345,6 @@ impl MemorySettings {
         let t2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
         let cos_half = quat_abs_dot(m.orientation, g.orientation);
         let theta = 2. * cos_half.acos();
-        let jac = rotation_haar_jacobian(theta);
         let pi = std::f64::consts::PI;
         // draw resamples only the rotation vector outside the injectivity ball.
         // P(chi_3 < pi / sr) is the same for all centres, but not for the floor.
@@ -2358,12 +2355,12 @@ impl MemorySettings {
             libm::erf(z / 2f64.sqrt()) - (2. / pi).sqrt() * z * (-0.5 * z * z).exp()
         };
         let c = (2. * pi * st * st).powf(-1.5) * 8. * pi * pi * (2. * pi * sr * sr).powf(-1.5);
-        c * (-t2 / (2. * st * st) - theta * theta / (2. * sr * sr)).exp() * jac / mass
+        physics_core::mark_density(c, t2, theta, 2. * st * st, 2. * sr * sr, mass)
     }
     fn floor(&self, m: Pose) -> f64 {
         let s2 = self.floor_sigma * self.floor_sigma;
         let t2 = m.position.iter().map(|x| x * x).sum::<f64>();
-        (2. * std::f64::consts::PI * s2).powf(-1.5) * (-t2 / (2. * s2)).exp()
+        physics_core::floor_density((2. * std::f64::consts::PI * s2).powf(-1.5), t2, 2. * s2)
     }
     fn slot_delta(&self, m: Pose, prior: f64, old: f64, new: f64) -> f64 {
         let floor = self.floor(m);
@@ -2404,9 +2401,9 @@ impl MemorySettings {
         let normal = |rng: &mut StdRng| -> f64 { StandardNormal.sample(rng) };
         let total = self.total(entries.len());
         let u = rng.random::<f64>() * total;
-        let use_floor = u < self.lambda_floor || (entries.is_empty() && prior.is_empty());
-        let use_prior = !use_floor && u < self.lambda_floor + self.lambda_prior && !prior.is_empty();
-        if use_floor || (!use_prior && entries.is_empty()) {
+        let branch = physics_core::mixture_branch(u, self.lambda_floor, self.lambda_prior);
+        let use_prior = branch == 1 && !prior.is_empty();
+        if branch == 0 || (!use_prior && entries.is_empty()) {
             let position: Vec3 = std::array::from_fn(|_| self.floor_sigma * normal(rng));
             let q: [f64; 4] = std::array::from_fn(|_| normal(rng));
             let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -4352,7 +4349,7 @@ impl MorphMc {
                 }
             }
             let w = if beta > 0. {
-                (-beta * e_pair).clamp(-25.0, 25.0).exp()
+                physics_core::dock_weight(beta, e_pair)
             } else {
                 1.0
             };
@@ -4411,7 +4408,7 @@ impl MorphMc {
             mem.slots
                 .iter()
                 .zip(&mem.slot_energies)
-                .map(|(&p, &e)| (p, (-beta * e).clamp(-25.0, 25.0).exp()))
+                .map(|(&p, &e)| (p, physics_core::dock_weight(beta, e)))
                 .collect()
         }
     }
@@ -4452,7 +4449,7 @@ impl MorphMc {
                         if has_hof {
                             (-beta_eff * e_pair.clamp(-16.0, 5.0)).exp()
                         } else {
-                            (-beta * e_pair).clamp(-25.0, 25.0).exp()
+                            physics_core::dock_weight(beta, e_pair)
                         }
                     } else {
                         1.0
@@ -4503,7 +4500,7 @@ impl MorphMc {
                         if has_hof {
                             (-beta_eff * e_pair.clamp(-16.0, 5.0)).exp()
                         } else {
-                            (-beta * e_pair).clamp(-25.0, 25.0).exp()
+                            physics_core::dock_weight(beta, e_pair)
                         }
                     } else {
                         1.0
@@ -5635,23 +5632,36 @@ impl MorphMc {
             }
             return hi + ((uniform - hi).exp() + (l - hi).exp()).ln();
         }
+        self.component_density(x, d, comps, w_sum, u, uniform, self.poses.len() - 1, |a| a != b)
+    }
+
+    fn component_density(
+        &self,
+        x: Pose,
+        d: &DockSettings,
+        comps: &[(Pose, f64)],
+        w_sum: f64,
+        u: f64,
+        uniform: f64,
+        anchors: usize,
+        spectator: impl Fn(usize) -> bool,
+    ) -> f64 {
+        if comps.is_empty() || w_sum <= 0. {
+            return uniform;
+        }
         let (st, sr) = (d.sigma_translation, d.sigma_rotation);
         let norm_t = -1.5 * (2. * std::f64::consts::PI * st * st).ln();
         let norm_r = (8. * std::f64::consts::PI * std::f64::consts::PI).ln()
             - 1.5 * (2. * std::f64::consts::PI * sr * sr).ln();
         let mut terms = Vec::new();
-        let anchors = self.poses.len() - 1;
-        if comps.is_empty() || w_sum <= 0. {
-            return uniform;
-        }
-        let lw_base = (1. - u).ln() - ((anchors as f64) * w_sum).ln();
+        let lw_base = physics_core::mixture_log(u, anchors as f64, w_sum);
         let max_anchor_dist = dock_reach(comps, st);
         let max_d2 = max_anchor_dist * max_anchor_dist;
-        let max_t2 = (DOCK_TRANSLATION_SIGMAS * st).powi(2);
+        let limit = physics_core::translation_limit(st);
         let inv_2st2 = 1. / (2. * st * st);
         let inv_2sr2 = 1. / (2. * sr * sr);
         for a in self.body_grid.near_within(&x.position, max_anchor_dist) {
-            if a == b {
+            if !spectator(a) {
                 continue;
             }
             let pa = self.poses[a];
@@ -5665,18 +5675,14 @@ impl MorphMc {
             for &(c, w_c) in comps {
                 let dt = sub(trel, c.position);
                 let t2 = dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2];
-                if t2 > max_t2 {
+                if !physics_core::in_support(t2, limit) {
                     continue;
                 }
                 let cos_half = quat_abs_dot(c.orientation, qrel);
                 let theta = 2. * cos_half.acos();
-                // Exponential coordinates: Haar factor theta^2 / (2 (1 - cos theta)).
-                let jac = rotation_haar_jacobian(theta);
-                terms.push(
-                    lw_base + w_c.ln() + norm_t - t2 * inv_2st2 + norm_r
-                        - theta * theta * inv_2sr2
-                        + jac.ln(),
-                );
+                terms.push(physics_core::component_log(
+                    lw_base, w_c, norm_t, norm_r, t2, theta, inv_2st2, inv_2sr2,
+                ));
             }
         }
         terms.push(uniform);
@@ -5774,9 +5780,7 @@ impl MorphMc {
                 z * d.sigma_rotation
             });
             let theta = norm(w);
-            if theta >= std::f64::consts::PI
-                || norm(sub(t, c.position)) > DOCK_TRANSLATION_SIGMAS * d.sigma_translation
-            {
+            if !dock_supported(sub(t, c.position), theta, d.sigma_translation) {
                 return Ok(false);
             }
             let e = if theta == 0. {
@@ -6536,54 +6540,7 @@ impl MorphMc {
             }
             return hi + ((uniform - hi).exp() + (l - hi).exp()).ln();
         }
-        if comps.is_empty() || w_sum <= 0. {
-            return uniform;
-        }
-        let (st, sr) = (d.sigma_translation, d.sigma_rotation);
-        let norm_t = -1.5 * (2. * std::f64::consts::PI * st * st).ln();
-        let norm_r = (8. * std::f64::consts::PI * std::f64::consts::PI).ln()
-            - 1.5 * (2. * std::f64::consts::PI * sr * sr).ln();
-        let mut terms = Vec::new();
-        let lw_base = (1. - u).ln() - ((spectators.len() as f64) * w_sum).ln();
-        let max_anchor_dist = dock_reach(comps, st);
-        let max_d2 = max_anchor_dist * max_anchor_dist;
-        let max_t2 = (DOCK_TRANSLATION_SIGMAS * st).powi(2);
-        let inv_2st2 = 1. / (2. * st * st);
-        let inv_2sr2 = 1. / (2. * sr * sr);
-        for a in self.body_grid.near_within(&x.position, max_anchor_dist) {
-            if in_cluster[a] {
-                continue;
-            }
-            let pa = self.poses[a];
-            let dx = sub(x.position, pa.position);
-            if dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2] > max_d2 {
-                continue;
-            }
-            let rat = transpose(rotation(pa.orientation));
-            let trel = matvec(rat, dx);
-            let qrel = quat_mul(quat_conj(pa.orientation), x.orientation);
-            for &(c, w_c) in comps {
-                let dt = sub(trel, c.position);
-                let t2 = dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2];
-                if t2 > max_t2 {
-                    continue;
-                }
-                let cos_half = quat_abs_dot(c.orientation, qrel);
-                let theta = 2. * cos_half.acos();
-                let jac = rotation_haar_jacobian(theta);
-                terms.push(
-                    lw_base + w_c.ln() + norm_t - t2 * inv_2st2 + norm_r
-                        - theta * theta * inv_2sr2
-                        + jac.ln(),
-                );
-            }
-        }
-        terms.push(uniform);
-        let m = terms.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        if !m.is_finite() {
-            return m;
-        }
-        m + terms.iter().map(|t| (t - m).exp()).sum::<f64>().ln()
+        self.component_density(x, d, comps, w_sum, u, uniform, spectators.len(), |a| !in_cluster[a])
     }
 
     /// Multi-body memory delta and contact refresh for a subset `moves: &[(usize, Pose)]`.
@@ -6735,7 +6692,7 @@ impl MorphMc {
                         + self.like.weight * pc.like
                         + pc.chem;
                     if e_uv < 0. {
-                        let p_bond = 1. - (cs.fk_beta * e_uv).exp();
+                        let p_bond = physics_core::bond(cs.fk_beta, e_uv);
                         if rng.random::<f64>() < p_bond {
                             if self.fixed[v] {
                                 pinned = true;
@@ -6837,9 +6794,7 @@ impl MorphMc {
                     z * d.sigma_rotation
                 });
                 let theta = norm(w);
-                if theta >= std::f64::consts::PI
-                    || norm(sub(t, c.position)) > DOCK_TRANSLATION_SIGMAS * d.sigma_translation
-                {
+                if !dock_supported(sub(t, c.position), theta, d.sigma_translation) {
                     return Ok(false);
                 }
                 let e = if theta == 0. {
@@ -7340,7 +7295,7 @@ impl MorphMc {
                         // e_cross == 0 since ||pu_new - pv_old|| > max_reach.
                         let de = -e_old;
                         if de > 0. {
-                            let p_bond = 1. - (-fk_beta * de).exp();
+                            let p_bond = physics_core::bond(fk_beta, -de);
                             if rng.random::<f64>() < p_bond {
                                 bonded = true;
                             }
@@ -7353,7 +7308,7 @@ impl MorphMc {
                             -self.well.epsilon * (wp_c as f64) + self.like.weight * lk_c + ch_c;
                         let de = e_cross - e_old;
                         if de > 0. {
-                            let p_bond = 1. - (-fk_beta * de).exp();
+                            let p_bond = physics_core::bond(fk_beta, -de);
                             if rng.random::<f64>() < p_bond {
                                 bonded = true;
                             }

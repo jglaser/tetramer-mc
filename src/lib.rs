@@ -52,6 +52,9 @@ pub mod morphometry;
 #[rustfmt::skip]
 #[allow(dead_code, unsafe_op_in_unsafe_fn)]
 mod memory_core;
+#[rustfmt::skip]
+#[allow(dead_code, unsafe_op_in_unsafe_fn)]
+mod physics_core;
 pub mod morph_mc;
 pub mod rigid_subset;
 pub mod solvation;

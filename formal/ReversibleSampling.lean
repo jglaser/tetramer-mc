@@ -13,3 +13,4 @@ import ReversibleSampling.CappedIndependent
 import ReversibleSampling.FrozenContext
 import ReversibleSampling.PoissonMemory
 import ReversibleSampling.FkClusterMove
+import ReversibleSampling.PhysicsBalance

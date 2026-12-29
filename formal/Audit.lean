@@ -1,5 +1,23 @@
 import ReversibleSampling
 
+#print axioms ReversibleSampling.PhysicsCore.atom_swap
+#print axioms ReversibleSampling.PhysicsCore.cap_bounds
+#print axioms ReversibleSampling.PhysicsCore.bin_bounds
+#print axioms ReversibleSampling.PhysicsCore.junction_swap
+#print axioms ReversibleSampling.PhysicsCore.wedge_zero
+#print axioms ReversibleSampling.PhysicsCore.mixture_intervals
+#print axioms ReversibleSampling.PhysicsCore.support_radius
+#print axioms ReversibleSampling.PhysicsCore.haar_identity
+#print axioms ReversibleSampling.PhysicsCore.floor_positive
+#print axioms ReversibleSampling.PhysicsCore.weight_positive
+#print axioms ReversibleSampling.PhysicsCore.component_mark_ratio
+#print axioms ReversibleSampling.PhysicsCore.fk_bond_survival
+#print axioms ReversibleSampling.PhysicsCore.gca_bond_survival
+#print axioms ReversibleSampling.PhysicsCore.b2_matching
+#print axioms ReversibleSampling.PhysicsCore.missing_edge
+#print axioms ReversibleSampling.PhysicsCore.triangle_reweight
+#print axioms ReversibleSampling.PhysicsCore.b3_additive
+
 #print axioms ReversibleSampling.CappedIndependent.capped_mass_identity
 #print axioms ReversibleSampling.CappedIndependent.capped_mass_bounds
 #print axioms ReversibleSampling.CappedIndependent.empty_success_set

@@ -1,4 +1,4 @@
-"""Regenerate the committed Rust kernel without changing the mathlib toolchain."""
+"""Regenerate Rust and NumPy kernels without changing the mathlib toolchain."""
 
 import argparse
 import os
@@ -8,10 +8,13 @@ import tempfile
 
 
 root = Path(__file__).resolve().parent
-module = "ReversibleSampling.MemoryCore"
-namespace = module + ".F64"
-exports = ["total", "intensity", "countDelta", "slotDelta", "logRatio", "probability"]
-target = root.parent / "src" / "memory_core.rs"
+modules = {
+    "Memory": "total intensity countDelta slotDelta logRatio probability",
+    "Physics": (
+        "atomEnergy capped binPosition junction wedge haar floorDensity markDensity "
+        "mixtureLog componentLog bond dockWeight translationLimit inSupport mixtureBranch"
+    ),
+}
 
 
 def main():
@@ -26,13 +29,26 @@ def main():
     ]
     env["PATH"] = os.pathsep.join([*(str(p) for p in tools), env["PATH"]])
 
-    def run(*cmd):
-        return subprocess.check_output(cmd, cwd=root, env=env, text=True)
+    def run(*cmd, **extra_env):
+        result = subprocess.run(
+            cmd, cwd=root, env=env | extra_env, text=True, stdout=subprocess.PIPE
+        )
+        if result.returncode:
+            raise SystemExit(result.stdout or f"{cmd[0]} failed")
+        return result.stdout
 
     if not run("lean", "--version").startswith("Lean (version 4.37.1,"):
         raise SystemExit("code generation requires Lean 4.37.1")
     if run("leanfran", "--version").strip() != "leanfran 0.32.0 (Lean 4.37.1)":
         raise SystemExit("code generation requires LeanFran 0.32.0")
+    for name, exports in modules.items():
+        generate(run, name, exports.split(), args.check)
+
+
+def generate(run, name, exports, check):
+    module = f"ReversibleSampling.{name}Core"
+    namespace = module + ".F64"
+    target = root.parent / "src" / f"{name.lower()}_core.rs"
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(*module.split("."))
         obj = Path(tmp) / path.with_suffix(".olean")
@@ -56,14 +72,22 @@ def main():
             "--output-file",
             out,
         )
-        data = out.read_bytes()
-        if args.check:
-            if not target.exists() or target.read_bytes() != data:
-                raise SystemExit(
-                    "stale Rust kernel: run python formal/generate_memory.py"
-                )
-        else:
-            target.write_bytes(data)
+        publish(target, out.read_bytes(), check)
+        if name == "Physics":
+            python = run("lean", "--run", "EmitVirial.lean", LEAN_PATH=tmp)
+            publish(
+                root.parent / "tools/inductive/virial_core.py", python.encode(), check
+            )
+
+
+def publish(target, data, check):
+    if check:
+        if not target.exists() or target.read_bytes() != data:
+            raise SystemExit(
+                f"stale {target.name}: run python formal/generate_memory.py"
+            )
+    else:
+        target.write_bytes(data)
 
 
 if __name__ == "__main__":

@@ -524,7 +524,26 @@ Its generic definitions have two uses:
   changes, including any FK survival correction. It skips drawing a uniform
   variate for a nonnegative log ratio to preserve the existing random stream.
 
-Cargo builds the checked-in module with the pinned `leanfran` crate; it does
+`ReversibleSampling/PhysicsCore.lean` supplies the other active kernels.
+`PhysicsBalance.lean` proves the two-shell exchange symmetry, cap and bin
+bounds, outer-neighbor exchange symmetry of the eight orientation features,
+and the zero-weight wedge limit. It relates the log docking component to the
+memory density **including the missing rotation-ball mass on docking draws**:
+the sampler rejects those draws, whereas memory resamples them. It also
+checks the mixture intervals, squared support radius, Haar factor, positive
+floor and proposal weights, and FK/GCA bond complements. The host still
+supplies variances, normalizers, the chi CDF, geometry and neighbor lists.
+Legacy non-endpoint chemistry and the separate learned proposal are not
+generated. A density identity is not a proof that a PRNG samples that law.
+
+`EmitVirial.lean` evaluates the generic virial functions on symbolic arguments
+to produce `tools/inductive/virial_core.py`. NumPy does the array arithmetic
+without a Python loop per sample. `PhysicsBalance.lean` checks the B2 matching
+criterion and the B3 Mayer and triplet identities. Stratum sampling, sample
+averaging, orientation reweighting and solving for the offset remain host
+operations; the identities do not establish estimator convergence.
+
+Cargo builds the checked-in modules with the pinned `leanfran` crate; it does
 not run Lean. For generation install **Lean 4.37.1** and **LeanFran 0.32.0**
 on `PATH` or unpack the Linux x86-64 release archives into `.bootstrap/` and
 `.bootstrap/leanfran/`, respectively, retaining their top-level directories.
@@ -534,16 +553,16 @@ The mathlib project still uses **Lean 4.24.0** via `lean-toolchain`. Keep its
 From the repository root:
 
 ```sh
-python3 formal/generate_memory.py          # after editing MemoryCore.lean
+python3 formal/generate_memory.py          # regenerate both Rust modules and NumPy
 python3 formal/generate_memory.py --check  # byte comparison only
 python3 formal/check.py --codegen          # comparison + proofs + hash receipt
-cargo test --locked --test memory_core
+cargo test --locked --test memory_core --test physics_core
 ```
 
 The proof-only `check.py` invocation does not require LeanFran. The combined
 check compiles the same source under both versions, not the same elaborated
-term. It trusts both compilers, LeanFran's translation and runtime, and the
-specialization to `f64`. It does not prove rounding bounds, PRNG behavior,
+term. It trusts both compilers, LeanFran's translation and runtime, the NumPy
+emitter and the specialization to `f64`. It does not prove rounding bounds, PRNG behavior,
 geometry, proposal-density evaluation, cache maintenance or Rust control flow.
 The numerical oracle in `tests/memory_core.rs` compares accepted flows with
 independently calculated densities; it is not a floating-point proof.

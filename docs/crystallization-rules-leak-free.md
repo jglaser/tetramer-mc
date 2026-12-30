@@ -2061,3 +2061,63 @@ physical selectivity. D vs A gained 0.722 in log registered odds against
 empty (121 sites), but -0.010 (-0.237 to 0.224) in registered vs alternative
 log odds (113 supported sites). Only 2/113 favored registration in D.
 Do not interpret the higher physical AUC as evidence of stable growth.
+
+### B1 + local four-body repetition (exploratory)
+
+Freeze the original geometry-B1 chemistry and junctions. For each simple
+contact path A-B-C-D, compare the relative transforms of AB and CD in the
+monomers' frames, allowing either direction of CD. Use the larger Gaussian
+similarity with squared distance equal to the mean squared displacement of
+the two directed translations divided by (4 A)^2, plus
+`4 sin^2(theta/2) / (15 degrees in radians)^2` for relative rotation.
+Count the path and its reversal once. Subtract `endpoint_repeat` times
+the sum of similarities from beta U. No target transform, unit cell, seed
+identity or reference graph enters the sampler. The kernel is a geometric
+prior, **not** learned chemistry. It also rewards non-native repeats.
+It vanishes for fewer than four molecules, preserving B2, B3 and pair AUC.
+It does not preserve the dense solution chemical potential.
+
+An initial occupancy likelihood fit with a unit Gaussian prior on the
+coefficient gave 8.61 kT per perfect repeat and a held-out log binding
+gain of 127: near-irreversible binding is not a useful calibration.
+Instead choose the coefficient giving zero median training-cluster mean
+log odds of registered versus empty plus alternative at 2800 uM
+(227 structures, one two-contact cut per structure, 2400 attempts).
+This assumes a typical site is at coexistence with an ideal reservoir;
+it is not a measured solubility. The resulting **1.500718115739508 kT**
+is shared across proteins. Add this number as `endpoint_repeat` to a
+geometry-B1 endpoint JSON to run `morph-mc`; omission disables the term.
+The periodic probe does not support it.
+
+```sh
+root=/vast/xvg/crystal-inductive
+out=$root/mc/repeat-site-2  # choose a new directory to reproduce
+py=/vast/xvg/venvs/crystal-ml/bin/python
+export OPENBLAS_NUM_THREADS=1
+cargo build --release --bin crystal-probe --bin morph-mc
+$py tools/inductive/repeat_site.py "$root" target/release "$out" --jobs 12
+for i in 1 2 3; do
+    $py tools/inductive/repeat_release.py "$root" target/release "$out" --replica "$i"
+done
+```
+
+On the previously examined held-out panel (not a blind validation),
+median two-block registered occupancy went from 0.000018 to 0.683.
+Among 107/121 sites with alternatives sampled in both blocks, 85 vs 1
+favored registration by mean log odds. Cluster-mean selectivity gain
+was 14.31 (95% bootstrap interval 12.37 to 16.31). The median of the
+two-block mean registered effective sample sizes was only 2.14; the
+frozen, exact lattice is particularly favorable to repetition.
+
+Release 32-body seeds in the existing 256-body docking protocol for
+100 sweeps, one random protein from each of 12 random held-out clusters,
+three matched starts each. Mean fraction of original registered edges
+remaining rose from 15.9% to 97.2% (paired gain 81.4 percentage points,
+cluster bootstrap 68.1 to 90.9). All 36 runs improved. At the last frame,
+12 of 86 attached newcomers had at least two registered seed contacts
+vs 0 of 299 for B1. Those 12 occurred in nine runs across six proteins.
+These are final-frame counts, not independent binding events. The largest
+retained seed component averaged 31.1/32, so this demonstrates short-time
+stabilization and some recruitment, **not** sustained net growth. Test
+non-native periodic seeds, reversibility and concentration dependence before
+using the term as a crystallization predictor.

@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/inductive"))
 import mayer  # noqa: E402
 import site_loss  # noqa: E402
+import repeat_site  # noqa: E402
 import joint_site  # noqa: E402
 import negative_factorial as negatives  # noqa: E402
 from factorial_eval import paired_summary  # noqa: E402
@@ -33,6 +34,12 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_repeat_balance_includes_empty_and_competitors(self):
+        site = np.array([True, False]), np.log([0.25, 0.5]), np.array([2.0, 0.0])
+        weight = repeat_site.calibrate([site], np.array(["a"]), 2.0)
+        self.assertAlmostEqual(weight, np.log(2))
+        self.assertAlmostEqual(repeat_site.evaluate(site, weight, 2.0)["native"], 0.5)
+
     def test_shuffles_keep_buried_atoms_and_exposure_groups(self):
         labels = np.arange(7)
         draws = negatives.permutations(

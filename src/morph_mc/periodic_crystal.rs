@@ -128,6 +128,7 @@ pub fn run(dir: &Path, arm: &str, seed: u64, sweeps: usize) -> Result<()> {
     let tree = SphereTree::new(serde_json::from_slice(&fs::read(dir.join("shape.json"))?)?)?;
     let chem: ChemistryModel = serde_json::from_slice(&fs::read(dir.join("endpoint.json"))?)?;
     ensure!(!chem.interface_weights.is_empty() && !chem.endpoint_wedge.is_empty());
+    ensure!(chem.endpoint_repeat == 0., "periodic probe does not include four-body paths");
     ensure!(matches!(arm, "hard" | "ml" | "well") && !cell.poses.is_empty());
     let width: f64 = if arm == "well" { 6. } else { 0. };
     let reach = 2. * tree.bound + width.max(4_f64);

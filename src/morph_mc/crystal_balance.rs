@@ -294,6 +294,7 @@ pub fn site_bank(dir: &Path, samples: usize, seed: u64, pair_basis: bool) -> Res
     ];
     let mut rows = Vec::new();
     let mut interfaces = Vec::new();
+    let mut repeats = Vec::new();
     ensure!(!pair_basis || !mc.chem.interface_weights.is_empty());
     for _ in 0..samples {
         let (p, q) = draw_caps(&mut rng, center, &caps, 13);
@@ -340,6 +341,9 @@ pub fn site_bank(dir: &Path, samples: usize, seed: u64, pair_basis: bool) -> Res
                 }
             }
         }
+        if mc.chem.endpoint_repeat != 0. {
+            repeats.push(mc.repeat_insertion(0, p, delta.new_pairs.iter().map(|x| x.0)));
+        }
         rows.push((
             registered,
             -pair - (q * samples as f64).ln(),
@@ -349,7 +353,7 @@ pub fn site_bank(dir: &Path, samples: usize, seed: u64, pair_basis: bool) -> Res
     }
     println!(
         "{}",
-        serde_json::json!({"degree":degree,"rows":rows,"interfaces":interfaces})
+        serde_json::json!({"degree":degree,"rows":rows,"interfaces":interfaces,"repeats":repeats})
     );
     Ok(())
 }

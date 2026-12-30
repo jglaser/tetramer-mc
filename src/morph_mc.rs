@@ -83,6 +83,9 @@ pub struct ChemistryModel {
     /// Shared linear residual on pairs of directed interface patches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint_orientation: Option<[f64; 8]>,
+    /// Attraction (kT) for repeated outer interfaces along four-body contact paths.
+    #[serde(default)]
+    pub endpoint_repeat: f64,
     #[serde(skip)]
     pub endpoint_roles: Vec<i8>,
     #[serde(skip)]
@@ -484,6 +487,7 @@ impl ChemistryModel {
     }
 
     pub fn prepare_endpoints(&mut self, shape: &crate::geometry::Shape) -> Result<()> {
+        ensure!(self.endpoint_repeat.is_finite() && (self.endpoint_repeat == 0. || self.endpoint_mayer_wedge));
         ensure!(
             !self.legacy_enabled()
                 && self.universal_g_anchors.is_empty()
@@ -2830,7 +2834,7 @@ impl MorphMc {
             ensure!(
                 !chem.endpoint_mayer && !chem.endpoint_mayer_wedge && chem.interface_weights.is_empty()
                     && chem.endpoint_orientation.is_none() && chem.endpoint_wedge.is_empty()
-                    && chem.endpoint_offset == 0. && chem.endpoint_cap == 0.,
+                    && chem.endpoint_offset == 0. && chem.endpoint_cap == 0. && chem.endpoint_repeat == 0.,
                 "endpoint calibration requires endpoint weights"
             );
             chem.hydrate_from_monomer(&self.tree.shape);
@@ -5087,7 +5091,11 @@ impl MorphMc {
             }
             0.0
         };
-        let mut e_coop = 0.0f64;
+        let mut e_coop = if self.chem.endpoint_repeat != 0. {
+            -self.chem.endpoint_repeat * self.repeat_insertion(b, pose_b, contacts.iter().map(|x| x.0))
+        } else {
+            0.
+        };
         // 1. Vertex on body b: pairs (c1, c2) both contacting b.
         for idx1 in 0..contacts.len() {
             let (c1, ref pb_c1, _) = contacts[idx1];
@@ -5367,7 +5375,11 @@ impl MorphMc {
         let w_tri = self.chem.coop_weights[1];
         let has_junc = self.chem.has_junction();
         let univ_sym = self.chem.cos_sat[0] > 0.0;
-        let mut e_coop = 0.0f64;
+        let mut e_coop = if self.chem.endpoint_repeat != 0. {
+            -self.chem.endpoint_repeat * repeat::matrix(mat, vertices, poses)
+        } else {
+            0.
+        };
         for &i in vertices {
             let mut active: Vec<(usize, f64, Vec3)> = Vec::new();
             for j in 0..n {
@@ -7827,6 +7839,7 @@ pub fn scaled(v: Vec3, s: f64) -> Vec3 {
 }
 
 pub mod crystal_balance;
+mod repeat;
 pub mod periodic_crystal;
 
 #[cfg(test)]

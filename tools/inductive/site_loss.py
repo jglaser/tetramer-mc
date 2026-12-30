@@ -33,7 +33,7 @@ def surface_cut(arms):
     return directions[best], lower[best] + gap[best] / 2
 
 
-def environment(info, group, radius, surface=False):
+def environment(info, group, radius, surface=False, repeat=False):
     cell = np.array(info["cell"])
     inv = np.linalg.inv(cell)
     center = np.array(info["center"])
@@ -55,7 +55,11 @@ def environment(info, group, radius, surface=False):
                 g = op.translated([op.DEN * x for x in shift])
                 sites[g] = None
                 for arm in ops:
-                    sites[g.combine(arm)] = None
+                    h = g.combine(arm)
+                    sites[h] = None
+                    if repeat:
+                        for last in ops:
+                            sites[h.combine(last)] = None
 
     def transform(g):
         rot = cell @ (np.array(g.rot) / g.DEN) @ inv
@@ -77,7 +81,8 @@ def bank(args, folder, pid, info, chem, seed, pair_basis=False):
     st = gemmi.read_structure(str(args.root / f"condcontacts/cif/{pid}.cif.gz"))
     shape = json.loads((folder / "shape.json").read_text())
     radius = max(np.linalg.norm(a["center"]) for a in shape["atoms"])
-    poses = environment(info, st.find_spacegroup(), radius, args.surface_sites)
+    repeat = chem.get("endpoint_repeat", 0.0)
+    poses = environment(info, st.find_spacegroup(), radius, args.surface_sites, repeat)
     (folder / "poses.json").write_text(json.dumps(poses))
     (folder / "endpoint.json").write_text(json.dumps(chem))
     data = json.loads(
@@ -102,9 +107,12 @@ def bank(args, folder, pid, info, chem, seed, pair_basis=False):
         x[i, angle] = 1
         x[i, N_BINS:] = features
     g = np.r_[chem["endpoint_wedge"], chem["endpoint_orientation"]]
-    np.testing.assert_allclose(
-        -np.bincount(ids, np.log1p(x @ g), minlength=len(native)), energy, atol=1e-8
-    )
+    junction = -np.bincount(ids, np.log1p(x @ g), minlength=len(native))
+    if repeat:
+        feature = np.array(data["repeats"])
+        np.testing.assert_allclose(junction - repeat * feature, energy, atol=1e-8)
+        return np.array(native), np.array(logw) - junction, feature
+    np.testing.assert_allclose(junction, energy, atol=1e-8)
     site = np.array(native), np.array(logw), ids, x
     if not pair_basis:
         return site

@@ -63,8 +63,10 @@ Crystal minus fluid, ordered-branch crystal:
   sweeps; only the ordered branch is equilibrated.
 - Fixed cells, 27-100 molecules, 32-molecule fluid, orthorhombic P1 only, one
   cohesion and one amplitude. No nucleation or growth test.
-- Sequential cycles and independent warm-started windows agree on 39 shared
-  cases (difference -0.06, sd 0.43); individual cycle loops reach 5.
+- Sequential release/retighten cycles on the same fresh seeds give a net gain of
+  2.54 +- 1.30 (22 of 24 positive) and agree with the warm-started windows over
+  all 108 cases (difference -0.17, sd 0.88, correlation 0.98). They are
+  noisier: 17 of 108 cycle loops exceed 1 and the largest is 14.9.
 
 ## Reproduce
 

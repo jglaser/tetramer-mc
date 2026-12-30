@@ -6,6 +6,7 @@ upper bound on the crystal free energy, with no hysteretic low-K branch.
 """
 
 import json
+import os
 import subprocess
 from itertools import product
 from pathlib import Path
@@ -81,12 +82,18 @@ def window(binary, folder, name, schedule, seed):
     path.write_text(json.dumps(schedule))
     out = path.with_suffix(".jsonl")
     if not out.exists():
-        with path.with_suffix(".tmp").open("w") as stream:
-            subprocess.run(
-                [binary / "crystal-probe", "thermo", folder, path, str(seed)],
-                stdout=stream, check=True,
-            )
-        path.with_suffix(".tmp").replace(out)
+        tmp = path.with_suffix(".tmp")
+        if os.environ.get("CRYSTAL_MODAL"):
+            from modal_probe import submit
+
+            tmp.write_text(submit(folder, path.read_text(), seed))
+        else:
+            with tmp.open("w") as stream:
+                subprocess.run(
+                    [binary / "crystal-probe", "thermo", folder, path, str(seed)],
+                    stdout=stream, check=True,
+                )
+        tmp.replace(out)
     return [json.loads(x) for x in out.read_text().splitlines()]
 
 

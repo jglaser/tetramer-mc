@@ -5770,6 +5770,19 @@ impl MorphMc {
         m + terms.iter().map(|t| (t - m).exp()).sum::<f64>().ln()
     }
 
+    fn dock_proposal_ratio(
+        &self,
+        b: usize,
+        new: Pose,
+        d: &DockSettings,
+        comps: &[(Pose, f64)],
+        w_sum: f64,
+        u: f64,
+    ) -> f64 {
+        self.dock_log_density(b, self.poses[b], d, comps, w_sum, u)
+            - self.dock_log_density(b, new, d, comps, w_sum, u)
+    }
+
     /// One docking Metropolis-Hastings step on a uniformly chosen non-fixed body.
     pub fn step_dock(&mut self, rng: &mut StdRng, d: &DockSettings) -> Result<bool> {
         let free: Vec<usize> = (0..self.poses.len()).filter(|&b| !self.fixed[b]).collect();
@@ -5887,8 +5900,7 @@ impl MorphMc {
         let d_well = -self.well.epsilon * delta.dp_well as f64;
         let (dl, old_likes, new_likes) = self.single_body_like_delta(b, old, new);
         let update = self.solv.propose(&[(b, new)])?;
-        let log_ratio = self.dock_log_density(b, old, d, &comps, w_sum, u)
-            - self.dock_log_density(b, new, d, &comps, w_sum, u);
+        let log_ratio = self.dock_proposal_ratio(b, new, d, &comps, w_sum, u);
         let (dm, sums, n_entries, partners) = self.memory_delta(b, new);
         let de = update.delta + d_well + self.like.weight * dl + delta.dc_chem;
         let a = memory_core::log_ratio(de, dm, log_ratio);
@@ -5945,7 +5957,7 @@ impl MorphMc {
 
     /// Fused single-pass evaluation of `(well_pairs, chem_energy)` between pose `p` and pose `q`.
     pub fn well_and_chem_pair_between(&self, p: Pose, q: Pose) -> (usize, f64) {
-        let (w, c, _, _) = self.well_chem_and_patch_between_inner(p, q, false);
+        let (w, c, _, _) = self.well_chem_and_patch_between_inner(p, q, false, None);
         (w, c)
     }
 
@@ -5955,13 +5967,13 @@ impl MorphMc {
         p: Pose,
         q: Pose,
     ) -> (usize, f64, PatchContact, PatchContact) {
-        self.well_chem_and_patch_between_inner(p, q, self.chem.has_cooperativity())
+        self.well_chem_and_patch_between_inner(p, q, self.chem.has_cooperativity(), None)
     }
 
     /// Directed hydration-collar patch contacts `(patch_p_from_q, patch_q_from_p)` between pose `p` and pose `q`.
     pub fn patch_pair_between(&self, p: Pose, q: Pose) -> (PatchContact, PatchContact) {
         if !self.chem.endpoint_atoms.is_empty() {
-            let (_, _, a, b) = self.well_chem_and_patch_between_inner(p, q, true);
+            let (_, _, a, b) = self.well_chem_and_patch_between_inner(p, q, true, None);
             return (a, b);
         }
         let has_cos = self.chem.has_cosine();
@@ -6084,6 +6096,7 @@ impl MorphMc {
         p: Pose,
         q: Pose,
         need_patch: bool,
+        histogram: Option<&mut [usize]>,
     ) -> (usize, f64, PatchContact, PatchContact) {
         if !self.chem.is_enabled() {
             return (
@@ -6142,8 +6155,8 @@ impl MorphMc {
         if !self.chem.endpoint_atoms.is_empty() {
             let geometry = (need_patch && self.chem.endpoint_orientation.is_some())
                 .then_some((self.body_normals.as_slice(), r_rel));
-            let contact = self.chem.endpoint_contact(
-                &self.centers, &self.template_grid, &active_a, geometry,
+            let contact = self.chem.endpoint_contact_features(
+                &self.centers, &self.template_grid, &active_a, geometry, histogram,
             );
             let patch = |u, k: usize| match contact {
                 Some((_, patches)) if need_patch => PatchContact {
@@ -7812,6 +7825,9 @@ impl MorphMc {
 pub fn scaled(v: Vec3, s: f64) -> Vec3 {
     scale(v, s)
 }
+
+pub mod crystal_balance;
+pub mod periodic_crystal;
 
 #[cfg(test)]
 mod tests {

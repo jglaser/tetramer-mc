@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 from virial_core import reduced_b2
 
 
-def score(binary, folder, t, rot, *, basis=False):
+def score(binary, folder, t, rot, *, basis=False, well_width=None):
     poses = [
         dict(position=x, orientation=q)
         for x, q in zip(
@@ -26,6 +26,7 @@ def score(binary, folder, t, rot, *, basis=False):
             folder / "shape.json",
             folder / ("raw.json" if basis else "endpoint.json"),
             "--score-poses",
+            *(["--well-width", str(well_width)] if well_width else []),
             *(["--pair-basis"] if basis else []),
             "--samples",
             "0",
@@ -37,6 +38,11 @@ def score(binary, folder, t, rot, *, basis=False):
         input=json.dumps(poses).encode(),
     )
     data = json.loads(output)
+    if well_width:
+        return data["radius"], (
+            *np.array(data["scores"]).T,
+            np.array(data["well_counts"]),
+        )
     if basis:
         return (
             data["radius"],
@@ -194,8 +200,21 @@ def training_bank(binary, folder, coefficients, seed, samples):
     return counts.astype(np.int32), excluded, weights[kind == 1]
 
 
-def estimate(binary, folder, proposal, seed, samples):
+def estimate(binary, folder, proposal, seed, samples, well_scan=None):
+    if well_scan:
+        # The usual endpoint sphere has 4 A padding; the well needs 6 A.
+        proposal = (proposal[0] + 2, *proposal[1:])
     t, rot, q = mixture(np.random.default_rng(seed), samples, *proposal[:-1])
+    if well_scan:
+        radius, (kind, e, counts) = score(binary, folder, t, rot, well_width=6)
+        np.testing.assert_allclose(radius, proposal[0])
+        return {
+            str(eps): {
+                name: well_moment(kind, energy - eps * counts, q)
+                for name, energy in (("control", 0.0), ("combined", e))
+            }
+            for eps in well_scan
+        }
     _, (kind, e) = score(binary, folder, t, rot)
     hard = (kind == 0) / q
     contact = (kind == 1) * np.expm1(-e) / q
@@ -210,6 +229,17 @@ def estimate(binary, folder, proposal, seed, samples):
     )
 
 
+def well_moment(kind, energy, q):
+    hard = (kind == 0) / q
+    # Stratum 2 is outside chemistry, but may be inside the square well.
+    weighted = (kind != 0) * np.expm1(-energy) / q
+    mass = np.abs(weighted)
+    return dict(
+        b2=reduced_b2(weighted.sum(), hard.sum()),
+        max_share=mass.max() / mass.sum() if mass.any() else 0.0,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("binary", type=Path)
@@ -217,8 +247,15 @@ def main():
     ap.add_argument("out", type=Path)
     ap.add_argument("--samples", type=int, default=30000)
     ap.add_argument("--blocks", type=int, default=4)
+    ap.add_argument("--well-scan", nargs="+", type=float)
     args = ap.parse_args()
-    paths = sorted(args.runs.glob("*-to-*/*/endpoint.json"))
+    paths = sorted(
+        args.runs.glob(
+            "*-to-*/released/endpoint.json"
+            if args.well_scan
+            else "*-to-*/*/endpoint.json"
+        )
+    )
     if not paths or args.samples < 1 or args.blocks < 2 or args.out.exists():
         ap.error("need runs, positive samples, at least two blocks and a fresh file")
     results = {}
@@ -226,7 +263,9 @@ def main():
         folder = path.parent
         proposal = discover(args.binary, folder)
         blocks = [
-            estimate(args.binary, folder, proposal, 61000 + i, args.samples)
+            estimate(
+                args.binary, folder, proposal, 61000 + i, args.samples, args.well_scan
+            )
             for i in range(args.blocks)
         ]
         name = str(folder.relative_to(args.runs))
@@ -236,7 +275,7 @@ def main():
             "MC minimum",
             proposal[-1],
             "B2*",
-            [round(b["b2"], 3) for b in blocks],
+            [round(b["b2"], 3) for b in blocks] if not args.well_scan else blocks,
             flush=True,
         )
     args.out.write_text(

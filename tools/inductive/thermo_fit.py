@@ -142,6 +142,25 @@ def main():
     ap.add_argument("--triples", type=int, default=10000)
     ap.add_argument("--blocks", type=int, default=4)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--site-samples", type=int, default=0)
+    ap.add_argument(
+        "--surface-sites",
+        action="store_true",
+        help="cut two-contact growth sites instead of bulk cavities",
+    )
+    ap.add_argument("--site-weight", type=float, default=0.01)
+    ap.add_argument(
+        "--specificity-weight",
+        type=float,
+        help="split surface loss into cohesion (--site-weight) and conditional specificity",
+    )
+    ap.add_argument("--site-um", type=float, default=2800.0)
+    ap.add_argument(
+        "--joint-steps",
+        type=int,
+        default=0,
+        help="maximum joint pair/junction steps after the split surface fit",
+    )
     ap.add_argument(
         "--mayer",
         action="store_true",
@@ -221,6 +240,22 @@ def main():
         ap.error("--mayer-wedge requires --mayer")
     if min(args.samples, args.triples, args.jobs) <= 0 or args.blocks < 2:
         ap.error("use positive sizes and at least two independent blocks")
+    if args.surface_sites and not args.site_samples:
+        ap.error("--surface-sites requires --site-samples")
+    if args.joint_steps < 0 or (args.joint_steps and args.specificity_weight is None):
+        ap.error("joint refinement needs a split surface fit and positive steps")
+    if args.specificity_weight is not None and (
+        not args.surface_sites
+        or not np.isfinite(args.specificity_weight)
+        or args.specificity_weight < 0
+    ):
+        ap.error("--specificity-weight needs surface sites and a nonnegative weight")
+    if args.site_samples and (
+        not (args.mixture and args.relaxed and args.matched_panel)
+        or args.site_samples < 0
+        or not all(np.isfinite(x) and x > 0 for x in (args.site_weight, args.site_um))
+    ):
+        ap.error("site fitting needs a relaxed mixture and positive site settings")
     args.out.mkdir(parents=True)
     (args.out / "args.json").write_text(json.dumps(vars(args), default=str))
     contacts = args.root / "condcontacts"
@@ -626,7 +661,7 @@ def main():
                 args.samples,
                 args.triples,
                 True,
-                pair_basis=bool(args.importance_fit),
+                pair_basis=bool(args.importance_fit or args.joint_steps),
             )
             if args.mixture:
                 _, x, _, _, first, _, _ = banks[starts[i]]
@@ -642,7 +677,12 @@ def main():
                 )
                 direct = virials(bank, 0.0, np.inf, np.zeros(N_BINS))
                 np.testing.assert_allclose(direct[0], 1 - first @ a, atol=1e-10)
-                return junction_data(bank, 0.0, native[i], direct[1], True)
+                example = junction_data(bank, 0.0, native[i], direct[1], True)
+                if args.joint_steps:
+                    import joint_site
+
+                    return example, joint_site.triple_bank(bank, example[0])
+                return example
             if args.mayer:
                 a = mayer.coefficients(mined, cond)
                 with np.load(folder / "moments.npz") as data:
@@ -667,6 +707,8 @@ def main():
         examples = list(junctions.values())
         if not examples:
             raise ValueError("no training junctions")
+        if args.joint_steps:
+            examples, dynamic = zip(*examples, strict=True)
         example_weights = cluster_weights([shapes[pid]["c30"] for pid in junctions])
         if args.mayer_wedge:
             params = solve(
@@ -675,6 +717,87 @@ def main():
                 maxiter=6000,
             )
             junction, _ = mayer.wedge_coefficients(params)
+            if args.site_samples:
+                import site_loss
+
+                def sample_site(pid):
+                    folder = args.out / "train" / pid
+                    chem = model(
+                        types,
+                        mined,
+                        np.array(recipe(shapes[pid])),
+                        junction,
+                        True,
+                        True,
+                    )
+                    chem["endpoint_mayer_wedge"] = True
+                    return site_loss.bank(
+                        args,
+                        folder,
+                        pid,
+                        panel["records"][pid],
+                        chem,
+                        81000 + seed_ids[pid],
+                        pair_basis=bool(args.joint_steps),
+                    )
+
+                sites = list(pool.map(sample_site, junctions))
+                density = args.site_um * 6.02214076e-10
+                baseline = junction
+                if args.joint_steps:
+                    joint_banks = sites
+                    sites = [b[0] for b in joint_banks]
+                params = solve(
+                    lambda w: site_loss.combined(
+                        w,
+                        examples,
+                        example_weights,
+                        sites,
+                        density,
+                        args.site_weight,
+                        args.specificity_weight,
+                    ),
+                    params,
+                    maxiter=6000,
+                )
+                junction, _ = mayer.wedge_coefficients(params)
+                final_sites = sites
+                if args.joint_steps:
+                    import joint_site
+
+                    conditions = [np.array(recipe(shapes[pid])) for pid in junctions]
+                    mined, params, joint_report = joint_site.refine(
+                        mined,
+                        params,
+                        args.joint_steps,
+                        lambda w: loss(w, x, weights, banks, True),
+                        dynamic,
+                        example_weights,
+                        joint_banks,
+                        conditions,
+                        (density, args.site_weight, args.specificity_weight),
+                    )
+                    junction, _ = mayer.wedge_coefficients(params)
+                    final_sites = [
+                        site_loss.reweight(b, mixture.coefficients(mined, cond))[0]
+                        for b, cond in zip(joint_banks, conditions, strict=True)
+                    ]
+                    print("Joint refinement:", joint_report, flush=True)
+                report = {
+                    pid: {
+                        label: site_loss.occupancy(g, site, density)[2]
+                        for label, g, site in [
+                            ("baseline", baseline, original),
+                            ("fit", junction, final),
+                        ]
+                    }
+                    for pid, original, final in zip(
+                        junctions, sites, final_sites, strict=True
+                    )
+                }
+                (args.out / "sites.json").write_text(
+                    json.dumps(report, indent=2, allow_nan=False)
+                )
         else:
             junction = solve(
                 lambda w: junction_loss(w, examples, example_weights),
@@ -697,6 +820,8 @@ def main():
             ),
         )
         if args.mixture:
+            if args.joint_steps:
+                fit["joint_refinement"] = joint_report
             if args.matched_panel:
                 fit["relaxed"] = args.relaxed
                 fit["training_pairs"] = int(train.sum())

@@ -1511,3 +1511,553 @@ run. No registered recruit appeared in any of the 800 post-initialization
 pinned snapshots used for the means. These are correlated snapshots,
 not independent trials. This tests finite fragments under docking and
 reinsertion moves, not physical kinetics or bulk phase equilibrium.
+
+### Local-move square-well ablation
+
+```bash
+cargo build --release --bin morph-mc --bin endpoint-virial
+depths=(0 .0008125 .001625 .00325)
+"$P" tools/inductive/seeded_mc.py "$D" "$PWD/target/release/morph-mc" \
+  "$M/geometry-generators-1.json" "$M/well-local-1" geometry-B1 \
+  --jobs 12 --sweeps 1000 --sample-every 50 --replicas 3 --well-scan "${depths[@]}"
+"$P" tools/inductive/importance_b2.py "$PWD/target/release/endpoint-virial" \
+  "$M/seeded-geometry-1/geometry-B1" "$M/well-local-b2-1.json" \
+  --samples 60000 --blocks 4 --well-scan "${depths[@]}"
+```
+
+Release the same 32-body fragments with only tiny and medium local moves
+(50:50). No memory, docking, uniform reinsertion, clusters or solvation.
+Cross four well depths (6 A beyond atomic hard contact) with chemistry
+off or frozen relaxed uniform fit B1. Three matched starts per transfer
+(seeds 1-3), 96 trajectories total. Pool 696 original edges per condition.
+Solution contacts count distinct pairs among the 224 initially unseeded
+molecules within the 4 A atomic cutoff, averaged over 12 runs at sweep
+1,000. They do not measure all interactions inside the broader well.
+
+| Well depth (kT) | Retained at 1,000 without chemistry | With B1 | Solution contacts without / with B1 |
+|---|---:|---:|---:|
+| 0 | 0.0% | 73.1% | 0.42 / 5.08 |
+| 0.0008125 | 1.0% | 79.7% | 0.92 / 7.00 |
+| 0.001625 | 6.2% | 83.5% | 1.08 / 6.25 |
+| 0.00325 | 26.3% | 85.1% | 2.17 / 9.42 |
+
+For seed 1, B1 without a well had identical initial coordinates and model
+to the previous pilot. At 100 and 1,000 sweeps it retained 223 and 157
+of 232 edges locally versus 14 and 1 with the original move mix. The
+comparison changes multiple moves together. Even hard shape alone retained
+61.2% at 100 local sweeps across all seeds. Persistence is strongly
+move-dependent and does not establish equilibrium stability.
+
+| Transfer | B1 reduced B2 at zero / quarter / half / full historical well |
+|---|---:|
+| 4ZC3 to 2CMP | -3.07 / -4.82 / -7.58 / -20.21 |
+| 2CMP to 4ZC3 | -2.55 / -4.86 / -9.27 / -41.02 |
+| 7BAF to 7BAE | -12.71 / -19.00 / -29.32 / -80.46 |
+| 7BAE to 7BAF | -2.48 / -4.78 / -9.23 / -41.86 |
+
+Means of four independent blocks using a frozen proposal from the earlier
+released pilot, with expanded uniform support and well counts even outside
+the chemistry cutoff. At full depth a single draw contributed up to 22%
+of a block's absolute Mayer mass; treat magnitudes as indicative. The
+well alone gave mean reduced B2 between -0.10 and 0 at full depth.
+Adding it to an already fitted model is not a residual refit.
+
+### Which nonlocal proposal disrupts the fragment?
+
+```bash
+"$P" tools/inductive/seeded_mc.py "$D" "$PWD/target/release/morph-mc" \
+  "$M/geometry-generators-1.json" "$M/move-scan-1" geometry-B1 \
+  --move-scan --replicas 3 --jobs 12 --sweeps 1000 --sample-every 50
+```
+
+Same starts, B1, no well. Compare 72 released runs to the 12 local
+controls above. Registered edges retained out of 696:
+
+| Added moves or auxiliary state | 100 sweeps | 1,000 sweeps |
+|---|---:|---:|
+| None | 96.4% | 73.1% |
+| Memory refresh only | 96.8% | 81.8% |
+| Standalone reinsertion (5%), no memory | 76.3% | 62.6% |
+| Memory + almost uniform docking | 73.7% | 63.9% |
+| Memory + almost entirely guided docking | 46.1% | 27.0% |
+| Memory + 50:50 docking | 4.5% | 0.3% |
+| Original 50:50 docking plus standalone reinsertion | 5.3% | 0.4% |
+
+Docking occurs on 25% of attempts when enabled; uniform mixture weights
+are 1-1e-9, 1e-9 or 0.5. Standalone reinsertion is conditional on not
+docking. All four seed-1 original-mix runs reproduce the pilot retention
+traces at shared sample times.
+
+A diagnostic replay of the original mix logged accepted nonlocal moves
+of bodies 0-31 in the first 50 sweeps (`$M/move-trace-1`, temporary
+instrumentation in `step` and `step_dock`, matching saved trajectories).
+Of 331 seed molecules that jumped, 279 first jumped via uniform docking,
+38 via guided docking and 14 via standalone reinsertion. Median uniform
+docking jump: 246 A, energy increase 5.34 kT, log reverse/forward
+proposal density ratio 21.40. The mixture can propose escape uniformly
+while assigning high reverse density to a remembered pose. This
+accelerates escape without implying a change to the target Hamiltonian.
+
+### Crystal docking balance and exposed-site free energy
+
+```bash
+cargo build --release --bin crystal-probe
+R="$M/move-scan-1/geometry-B1/both"
+for i in 1 2 3; do
+  target/release/crystal-probe balance "$R/seed-$i"
+done
+"$P" tools/inductive/site_free_energy.py target/release/crystal-probe \
+  "$R/seed-1" "$M/site-31-1.json" --jobs 10
+"$P" tools/inductive/site_free_energy.py target/release/crystal-probe \
+  "$R/seed-1" "$M/site-31-ais-1.json" --jobs 12 --anneal 48 --samples 100000 --seed 97000
+```
+
+For every original seed molecule test a move to a distant hard-valid
+position and its reverse at fixed memory. Reproduce initial memory from
+the pilot RNG and compare it to the trajectory. Rebuild the reverse
+state, recompute total chemistry and Poisson memory log density, and sum
+the proposal density over all spectator anchors without spatial pruning.
+Compare log target + log proposal + log acceptance in both directions.
+Across 32 bodies x 4 transfers x 3 starts the maximum absolute difference
+was 7.96e-13. This tests the single-body docking ratio for these states,
+not the entire chain, refresh kernel or convergence.
+
+For each B1 fragment remove body 31 (zero-based, on the convex hull of
+centers in each case). Keep the other 31 bodies rigid, no solution
+spectators, memory, well or solvation. Integrate the Boltzmann factor
+relative to an isolated molecule over a 4 A translation ball and 25 degree
+Haar cap around the original pose. Reject overlaps and require at least
+one 4 A atomic contact with an original neighbor. Include all changes in
+the learned pair and junction terms. The measure is d^3x times normalized
+Haar probability, so the association volume K is in A^3. For an ideal
+reservoir of number density rho, occupied/empty odds are rho K and
+**detachment** free energy in kT is log(rho K). At 2.8 mM, equal odds
+require K about 593,000 A^3.
+
+| Transfer | Neighbors | Native insertion energy (kT) | Direct K | Direct detachment (kT) | Annealed detachment (kT) |
+|---|---:|---:|---:|---:|---:|
+| 4ZC3 to 2CMP | 2 | +3.83 | 7.23 | -11.31 | -11.35 |
+| 2CMP to 4ZC3 | 2 | -10.20 | 55.24 | -9.28 | -9.27 |
+| 7BAF to 7BAE | 3 | -4.23 | 32.99 | -9.80 | -9.64 |
+| 7BAE to 7BAF | 3 | -13.47 | 4669 | -4.84 | -5.32 |
+
+Eight independent blocks per estimator, 500,000 direct draws or 100,000
+initial draws with 48 intermediate temperatures. The latter use symmetric
+local moves within the registered basin. All blocks favor detachment,
+but the two 7BA transfers have low effective sample sizes (28 and 13
+direct, 9 and 41 annealed). Rare poses limit precision. Body 31 made a
+nonlocal jump within 50 sweeps in all 12 original-mix replays. This
+supports a rapid dissociation screen but does not calibrate a rate or
+prove bulk instability. Check site refilling and more coordinated sites
+before using retention to rank Hamiltonians.
+
+### Held-out seed stability screen
+
+```bash
+cargo build --release --bin morph-mc --bin crystal-probe --bin endpoint-virial
+export OPENBLAS_NUM_THREADS=1
+S="$M/stability-2"
+"$P" tools/inductive/stability_screen.py "$D" "$PWD/target/release" "$S" --jobs 24
+"$P" tools/inductive/stability_screen.py "$D" "$PWD/target/release" "$S" --properties --jobs 10
+"$P" tools/inductive/stability_analysis.py "$PWD/target/release/crystal-probe" "$S" --jobs 12
+```
+
+Use a fresh output directory; the screen skips completed jobs on restart.
+`panel.json` identifies the same 121 held-out monomers (49 c30 clusters)
+as `geometry-eval-1.json`. This time use each monomer's own relaxed form
+and deposited recipe, not cross-form transfer. Release a 32-body fragment
+into 224 solution molecules at 2.8 mM total. Initial solution placements
+exclude atom surface gaps below 1.5 A instead of separating bounding
+spheres, which can jam for elongated shapes. There are no initial
+solution contacts at the 4 A center-distance cutoff; broader well
+interactions can already be present. Match all initial poses across arms.
+Use the original 50:50 memory docking mixture plus standalone reinsertion,
+seeds 1-3, 100 sweeps sampled every 10. The third arm adds a 6 A well
+at 0.0008125 kT per atom pair to frozen B1 without refitting.
+
+`survival.json` per structure stores frame metrics and `summary.json`
+reports averages over replicas, then structures within each cluster,
+then clusters equally. The component uses only original edges still
+registered (4 A, 25 degrees). Alternative contacts count all pairs in
+the vessel with atomic contact but no matching relative pose among the
+full set of directed lattice neighbors. They need not be aggregates.
+
+| Arm | Retention at 10 / 50 / 100 | Largest component at 100 (of 32) | Alternative contacts at 100 | Structures retaining >=50% at 100 |
+|---|---:|---:|---:|---:|
+| Hard | 32.0 / 12.0 / 8.3% | 4.81 | 9.31 | 4 |
+| B1 | 51.6 / 18.1 / 12.5% | 6.63 | 50.48 | 5 |
+| B1 + quarter well | 65.0 / 33.5 / 24.9% | 10.19 | 56.16 | 17 |
+
+At 100 sweeps the B1 gain over hard is 4.2 percentage points (paired
+cluster bootstrap 95% interval 2.8-6.5); the well adds 12.4 points
+(8.6-16.9), improving 98/121 structures and 42/49 clusters. The well also
+adds 5.68 alternative contacts (4.61-6.76). Bootstrap: 10,000 draws,
+seed 123. No arm averages even one additional lattice-like pair per
+vessel at 100 sweeps. This is survival, not demonstrated regrowth.
+
+| Initial neighbors | B1 removal cost (kT) | Additional well cost (kT) | Incident edge retention: hard / B1 / B1 + well |
+|---|---:|---:|---:|
+| 1-2 | 5.8 | 4.1 | 7.5 / 9.6 / 12.5% |
+| 3-4 | 10.1 | 6.8 | 7.5 / 9.9 / 16.3% |
+| 5+ | 16.1 | 11.2 | 7.2 / 12.2 / 27.6% |
+| Full lattice coordination | 19.9 | 13.6 | 8.6 / 18.4 / 35.3% |
+| Missing neighbors | 11.4 | 7.9 | 8.0 / 11.1 / 21.4% |
+
+Removal costs are frozen seed energy differences, not free energies.
+Average incident fractions per molecule first, omitting structures
+without members of a bin. Even fully coordinated sites lose most edges.
+The four earlier transfer proteins are the four smallest here (56-57
+residues). Across clusters B1 retention correlates with residue count
+(Spearman 0.72), hard atomic union volume fraction in the relaxed lattice
+(-0.48), mean removal cost (0.23), and reduced B2 (0.38). Size also
+correlates with hard-only retention (0.77); B1 docking acceptance drops
+from 21.7% to 6.3% between smallest and largest residue tertiles.
+Do not equate raw retention with equilibrium stability.
+
+Median structure B2* shifts from -1.46 to -3.28 (60,000 common uniform
+relative poses per structure including the outer well shell). These
+are screening estimates; check block variation and rare-pose sensitivity
+before interpreting individual values. 7RAX is the only structure above
+50% mean retention with B1 but not hard: 6.3 / 53.8 / 96.7%, with
+B2* -0.85 for B1 and -2.63 with the well. The other four high-retention
+B1 structures (5K5M, 6IZY, 6B39, 3ARO) already pass under hard shape.
+
+### Size series and a periodic mobility control
+
+```bash
+Z="$M/size-screen-1"
+"$P" tools/inductive/size_screen.py "$D" "$PWD/target/release" "$Z" --jobs 24
+"$P" tools/inductive/size_screen.py "$D" "$PWD/target/release" "$Z" --bulk --jobs 18
+"$P" tools/inductive/size_screen.py "$D" "$PWD/target/release" "$Z" --analyze --jobs 12
+```
+
+Six deliberately selected cases from `stability-2`, not a population
+estimate. Three starts per arm, 100 sweeps. Fix the vessel and total
+population at 512 molecules and 2.8 mM, so the initial number outside
+the seed decreases from 480 to 256. The size-32 arm thus differs from
+the original 256-body screen. With enhanced moves, mean native-edge
+retention across the six structures was:
+
+| Seed | Initially fully coordinated | Hard | B1 | B1 + quarter well |
+|---|---:|---:|---:|---:|
+| 32 | 10.9% | 2.0% | 16.7% | 39.6% |
+| 64 | 25.5% | 1.4% | 18.8% | 40.9% |
+| 128 | 33.1% | 1.1% | 18.7% | 44.7% |
+| 256 | 44.6% | 0.6% | 25.5% | 46.0% |
+
+At 256, B1 / B1 + well retention was 97.0 / 99.1% for 7RAX,
+29.7 / 88.9% for 9C3Q and 24.1 / 85.8% for 8ZIG. For 4ZC3, 7BAF
+and 5T9Z both arms stayed below 1%. Larger fragments alone do not
+rescue these failures. With only local moves at 256, even hard shape
+retained 95.3% on average (B1 99.2%, B1 + well 99.3%).
+
+`crystal-probe periodic` uses the same local move scales in a fixed
+supercell at crystal density, without docking, memory, bath or wall.
+Each cell height exceeds twice the interaction reach. All bodies move
+independently; periodic copies interact through the same hard, endpoint,
+junction and optional well kernels. Check initial lattice coordination
+and final energy against a fresh rebuild. All arms retained 100%, but
+only 11 of 214,200 hard-only proposals were accepted (4 each for the
+other arms). A 0.25% linear expansion preserved the original coordination;
+8ZIG and 7RAX needed additional clash relaxation with 0.05 A clearance
+because dilation alone interlocked some atom pairs. With expansion,
+hard-only acceptance was 493/207,000 and four structures never moved.
+This is steric arrest, not evidence of equilibrium bulk stability.
+`results.json` contains all 378 trajectories' sampled graph metrics.
+
+### Contrastive vacancy pilot
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+"$P" tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$M/site-fit-1" \
+  --training-geometry "$D/data/thermo-1" --matched-panel "$D/data/relaxed-train-1" \
+  --mixture --fixed-pooling .001 --reuse-banks "$M/mixture-expanded-1" --relaxed \
+  --site-samples 1200 --site-weight .01 --site-um 2800 --jobs 10
+"$P" tools/inductive/site_eval.py "$D" "$PWD/target/release" "$M/site-fit-1" \
+  "$M/site-eval-1.json" --site-samples 2400 --jobs 10
+```
+
+Opt in with `--site-samples`; zero keeps the original fit. Freeze the B1
+pair fit (including ranking, mining and B2) and warm-start at its junction
+optimum. Add a cluster-balanced term to the existing angular likelihood,
+regularization and B3 penalty:
+`-log[rho K_registered / (1 + rho K_registered + rho K_alternative)]`.
+The unit term is the empty site. Use ideal solution number density in
+inverse cubic angstroms, not a measured solubility or excess activity.
+
+Remove one fully coordinated monomer per relaxed lattice. Enumerate all
+possible contacts for center displacements up to 4 A and include their
+own contacting neighbors. Draw translations and Haar rotations from
+nested caps including all orientations; divide by the full mixture
+density and **all** attempts, including clashes. Registered poses are
+within 25 degrees and contact at least one native neighbor. Other
+contacting poses in the ball are alternatives. This is a local contrast,
+not a partition function for competing aggregates. Each insertion includes
+wedges centered on the inserted body and on its neighbors. Reconstruct
+the production energy before optimizing the signed Mayer factors.
+
+The test uses two independent blocks per structure with paired poses
+across models. Check registered effective sample size, block disagreement
+and alternative hits: a zero count does not establish specificity. A frozen
+cavity can inherit sub-angstrom clearances from lattice relaxation and
+exclude almost all orientations. Its occupancy is not bulk coexistence.
+
+`site-fit-1` used 227 structures in 127 training clusters. On the 121
+held-out structures, average the two paired log-loss changes per structure
+and then within each cluster. Mean improvement was 3.01 nats (95% cluster
+bootstrap 2.53-3.50, 10,000 draws, seed 123), positive for 115/121
+structures and 48/49 clusters. Pair coefficients were identical to B1.
+Median absolute difference in the gain between blocks was below 0.001
+nat, but median registered ESS was only 7 per test block (3 in training).
+No alternative hits occurred in either split. Even the largest fitted
+test-block occupancy estimate was only 0.0026. Thus this pilot mostly
+rewards cohesion in a frozen cage. It cannot establish specificity or
+absolute stability. The B3 penalty is soft: the already extreme mean
+reduced B3 for 7BAF-to-7BAE shifted from -802 to -995. Do not promote
+this fit on the vacancy metric alone.
+
+### Two-contact growth sites
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+"$P" tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$M/surface-fit-1" \
+  --training-geometry "$D/data/thermo-1" --matched-panel "$D/data/relaxed-train-1" \
+  --mixture --fixed-pooling .001 --reuse-banks "$M/mixture-expanded-1" --relaxed \
+  --surface-sites --site-samples 4800 --site-weight .01 --site-um 2800 --jobs 16
+"$P" tools/inductive/site_eval.py "$D" "$PWD/target/release" "$M/surface-fit-1" \
+  "$M/surface-eval-1.json" --site-samples 9600 --jobs 16
+```
+
+Choose one geometric half-space per crystal without using chemistry.
+Of 256 equal-area spiral directions, take the largest gap between the
+second deepest native neighbor and the deeper of the third neighbor
+and the origin. Cut at the midpoint, applying the same plane to all
+backing molecules. Verify exactly two contacts with the production
+kernel. This represents an exposed growth site, not a predicted crystal
+habit. The sampled registered basin still requires at least one of those
+contacts, not necessarily both. The reservoir, remaining losses and
+trial activity are unchanged.
+
+`site_eval.py` reads the site type from the fit and compares it with
+B1 on identical held-out poses. Report changes in log registered odds
+against empty, log alternative odds against empty, and their difference
+(log selectivity). Require alternative hits in both independent blocks
+for the latter two comparisons. Average paired changes over blocks,
+then structures within sequence clusters, then clusters. Bootstrap
+clusters 10,000 times (seed 123). This interval measures between-cluster
+variation, not bias from rare poses.
+
+`surface-fit-1`: 215/227 training sites yielded alternatives, versus
+zero in the bulk pilot. Of 121 held-out sites, 113 had alternatives in
+both blocks. At weight 0.01 the following paired changes are small:
+
+| Change vs B1 (natural log units) | Sites | Cluster mean (95% interval) |
+|---|---:|---:|
+| Registered vs empty | 121 | +0.0322 (0.0274, 0.0370) |
+| Alternative vs empty | 113 | +0.0282 (0.0229, 0.0338) |
+| Registered vs alternative | 113 | +0.0048 (0.0018, 0.0080) |
+
+Median fitted empty probability across blocks was 99.75%. Median ESS
+was about four in each bound basin, and the median absolute block
+difference in selectivity gain was 0.0105, larger than the average
+effect. Integrated alternative weight includes much greater orientational
+volume; it is not a comparison of individual binding energies. Most
+of the gain is shared cohesion, not discrimination. With the empty
+state dominant, the occupancy loss gives alternatives little weight.
+
+### Separating surface cohesion from specificity
+
+Repeat the surface commands with output directory `surface-split-1`,
+evaluation file `surface-split-eval-1.json` and the additional fit flag
+`--specificity-weight .01`. Supplying this flag replaces the joint site
+loss with `--site-weight` times `log(1 + 1/(rho K_registered))` plus
+`--specificity-weight` times `log(1 + K_alternative/K_registered)`.
+The second term is independent of concentration and a common shift of
+all bound energies. Zero selects cohesion alone; omitting the flag keeps
+the joint objective. The 12/227 training sites without sampled alternatives
+contribute only cohesion. Keep the B1 pair coefficients, B3 penalty,
+geometry, cluster weights, and sample seeds fixed.
+
+With both coefficients 0.01, held-out mean gains vs B1 were 0.0431 in
+log registered odds (121 sites), 0.0376 in log alternative odds and
+0.0066 in log selectivity (113 sites with alternatives in both blocks).
+Against the joint surface fit on the same draws, log selectivity improved
+by 0.00181 (95% cluster bootstrap 0.00054 to 0.00316). The median absolute
+block difference in this improvement was 0.00407. Both fits favored the
+registered basin over all alternatives at only 5/113 sites by mean block
+log odds. The split did not materially improve discrimination at these
+weights; this is not a test of equilibrium growth.
+
+### Joint refinement of surface chemistry and junctions
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+"$P" tools/inductive/thermo_fit.py "$D" "$PWD/target/release" "$M/surface-joint-1" \
+  --training-geometry "$D/data/thermo-1" --matched-panel "$D/data/relaxed-train-1" \
+  --mixture --fixed-pooling .001 --reuse-banks "$M/mixture-expanded-1" --relaxed \
+  --surface-sites --site-samples 4800 --site-weight .01 --site-um 2800 \
+  --specificity-weight .01 --joint-steps 100 --jobs 16
+"$P" tools/inductive/site_eval.py "$D" "$PWD/target/release" "$M/surface-joint-1" \
+  "$M/surface-joint-eval-1.json" --site-samples 9600 --jobs 16
+"$P" tools/inductive/relaxed_eval.py "$D" "$PWD/target/release" \
+  "$D/data/relaxed-test-1" "$M/surface-joint-ranking-1.json" \
+  geometry-B1 surface-joint-1 --jobs 12
+```
+
+`--joint-steps` starts from the split fit, then updates all pair and
+junction parameters in one L-BFGS optimization. Zero keeps the previous
+sequential fit. Reuse the ranking, fixed mined negatives, chemical pooling,
+regularizers and B2 penalty, plus the angular likelihood, soft B3 penalty
+and both site losses. The angular reference now depends on pair chemistry;
+recompute its normalization and the full B3 on the same sampled triples
+at every step, including the pair-only integral and all three vertices
+of closed triangles. `fit.json` records the iteration count and whether
+the optimizer converged before the cap. The final pair and junction
+coefficients are `mined` and `junction`; the intermediate sampling inputs
+under `train/` are not the final model.
+
+`crystal-probe site-bank --pair-basis` returns individual interface
+histograms with their parent pose. Verify each pair energy against the
+production kernel before reweighting. Site evaluation uses the same
+held-out draws and each monomer's recipe for both fits; no crystal
+information enters the exported monomer Hamiltonian.
+
+`surface-joint-1` reached the 100-step cap without convergence (training
+objective 2.471 to 0.916). Compare against `surface-split-1` on the same
+two sample blocks, with the same cluster bootstrap as above. B1 scores
+matched across both evaluations. Direct production rescoring with the
+joint parameters on 4ZC3, 7RAX and 7BAE reproduced reweighted pair log
+weights within 2e-14.
+
+| Joint minus split, log units | Sites | Cluster mean (95% interval) |
+|---|---:|---:|
+| Registered vs empty | 121 | +0.590 (0.326, 0.863) |
+| Alternative vs empty | 113 | +0.399 (0.124, 0.685) |
+| Registered vs alternative | 113 | +0.175 (-0.135, 0.460) |
+
+The median absolute block difference for selectivity gain was 0.920.
+Only 3/113 sites favored registration over alternatives, versus 5/113
+before. Median empty probability remained 99.52%. On the independent
+relaxed ranking screen, accuracy fell from 63.8% to 60.2%, native AUC
+from 0.770 to 0.681 and extent-matched AUC from 0.537 to 0.520. The
+single-atom-pair share of positive Mayer weight in uniform contacts
+rose from 3.6% to 48.6%. The soft virial penalties did not prevent
+extreme transfer estimates: 7BAF-to-7BAE mean reduced B2 shifted from
+-12.9 to -35.9 and B3 from -816 to -1165. This checkpoint improves
+cohesion, not demonstrably selectivity; keep it experimental.
+
+### Why the joint pilot moved attraction into one-atom-pair interfaces
+
+```bash
+OPENBLAS_NUM_THREADS=1 "$P" tools/inductive/joint_diagnostic.py \
+  "$D" "$PWD/target/release" "$M/joint-audit-2" --jobs 16
+```
+
+Use a fresh directory except when resuming this exact experiment. The
+diagnostic rebuilds the 227 training banks in original seed order, checks
+the pair counts and both recorded objective values, and evaluates another
+independent triple bank per protein (seed offset 100000). It also swaps
+the first extent bin between the two fits and runs six matched 100-step
+ablations from the split checkpoint. No production constraints changed.
+The JSON reports score every checkpoint under the **full** objective,
+even for omitted terms. `heldout.json` uses the original 121 test banks.
+
+| Joint refinement variant | Held-out single share | Native AUC |
+|---|---:|---:|
+| Split start (B1 pairs) | 3.6% | .770 |
+| Full | 48.6% | .681 |
+| Without site terms | 48.9% | .664 |
+| Without B3 | 44.6% | .658 |
+| Fixed angular reference | 42.0% | .680 |
+| Only B3 couples back to pairs | 38.7% | .678 |
+| Only angular reference couples back | 35.9% | .636 |
+| Only sites couple back | 30.0% | .729 |
+
+All retain ranking, frozen mining, B2 and regularization. A fixed reference
+uses the split pair Boltzmann weights in the angular normalization only,
+not in the virials. These are finite optimization trajectories, not
+converged optima or additive attributions.
+
+* **The largest incentive was B3.** Its penalty fell 1.4150 to 0.0066,
+  accounting for 91% of the net 1.5548 objective decrease. Site losses
+  together fell only 0.0120. The five largest initial B3 contributions
+  were salt examples. On fresh triples the penalty fell 3.054 to 0.177:
+  a real reduction, but much less precise than the fitted bank suggests.
+  The moving angular reference was a separate incentive: switching only
+  the pair coefficients reduced angular loss from 0.0380 to -0.0661
+  without changing any observed wedge score.
+* **B2 constrained the total, not its allocation.** Swap just the split
+  single-contact coefficients back into the joint checkpoint. B3 penalty
+  stays low (0.0049), but B2 penalty jumps from 0.0205 to 1.0692.
+  The reverse swap alone *worsens* the split objective (2.471 to 3.316).
+  Single contacts compensated for attraction lost elsewhere.
+* **The frozen negatives missed this route.** None of the 32 mined
+  negatives for any of 96 salt training structures had just one atom
+  pair. Re-ranking those same banks under the joint model gives 95%
+  singles in the top 32 (training cluster weights restricted to salt).
+  98.8% of the salt single-contact attraction is in the 3.5-4 A shell.
+  On held-out salt structures the single share rose 0.36% to 88.0%
+  and AUC fell .703 to .523. For polymer it rose 5.7% to 18.4% and
+  AUC fell .819 to .796 (cluster-balanced within each recipe class).
+  This identifies a blind spot, not proof that re-mining alone fixes it.
+
+### Physical hard negatives vs chemical label controls
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+F="$M/negative-factorial-1"
+"$P" tools/inductive/negative_factorial.py "$D" "$PWD/target/release" \
+  "$M/joint-audit-2" "$F" --jobs 12
+"$P" tools/inductive/factorial_eval.py "$D" "$PWD/target/release" "$F" --jobs 12
+```
+
+Reuse the joint replay banks and the original 100-step joint fit (A).
+Run the same refinement from the split checkpoint with dynamic mining
+(B), shuffled chemistry (C), or both (D). In B/D select the 32 strongest
+physical negatives from each observed-recipe bank at **each function
+evaluation**, including line searches. This changes which poses enter
+the loss, not the sampled geometry. The top-32 objective is continuous
+but piecewise smooth; ties follow the original stable order.
+
+For C/D reconstruct all directed relaxed native contact graphs and
+verify the original contact histograms. Permute exposed atom labels 32
+times per monomer, consistently across all edges, partners and symmetry
+copies. Keep coordinates, radii, contact multiplicity and shell unchanged.
+Use the same 64-direction, 1.4 A probe SASA calculation as the surface
+reference. Preserve composition within exposed area bins split at 5,
+15 and 30 square angstroms, grouping C/N/O-sized radii (1.51-1.71 A)
+and separating other radii. Leave zero-area atoms unchanged.
+These are counterfactual labels, not realizable protein sequences.
+Compare each native interface only to its own shuffles, with logistic
+loss weight 0.125 (matching the observed half of the physical ranking
+term). Never use shuffles in virials, site occupancy or MC. The pair
+score is shared across the four objectives; no extent constraint is added.
+
+Evaluate physical and matched-size decoy AUC, single-contact share,
+recipe ranking, and native wins against independent shuffles (half
+credit for ties). Average within sequence clusters before computing
+factorial effects: dynamic = ((B-A)+(D-C))/2, shuffle = ((C-A)+(D-B))/2.
+Bootstrap clusters 10,000 times, seed 123. Reuse both independent
+surface-site blocks, checking A against the archived scores. These
+intervals do not cover optimizer or training-shuffle variability.
+
+All arms reached the 100-step cap. On 121 held-out monomers (49
+clusters), plus the 78-pair relaxed recipe ranking screen:
+
+| Arm | Physical AUC | Extent-matched AUC | Native vs shuffled | Single share | Recipe accuracy |
+|---|---:|---:|---:|---:|---:|
+| A frozen | .681 | .520 | .455 | 48.6% | 60.2% |
+| B dynamic | .800 | .526 | .466 | 36.8% | 52.4% |
+| C frozen + shuffled | .673 | .539 | .623 | 52.5% | 59.9% |
+| D dynamic + shuffled | .799 | .552 | .614 | 38.4% | 53.2% |
+
+Dynamic mining improved physical AUC by 0.122 (95% interval 0.106 to
+0.140), but only 0.009 (-0.031 to 0.049) within extent bins. It lowered
+single-contact attraction share by 42.1 points in salt and raised it by
+9.0 points in polymer. Shuffling improved native vs shuffled win rate by
+15.8 points (12.5 to 19.3), but not physical AUC (-0.005, -0.015 to
+0.005). Thus discrimination against synthetic labels does not establish
+physical selectivity. D vs A gained 0.722 in log registered odds against
+empty (121 sites), but -0.010 (-0.237 to 0.224) in registered vs alternative
+log odds (113 supported sites). Only 2/113 favored registration in D.
+Do not interpret the higher physical AUC as evidence of stable growth.

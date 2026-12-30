@@ -17,6 +17,22 @@ from generator_test import aligned_shape, connectivity
 from orientation_mc import DOCK
 
 
+def move_flags(mode):
+    if mode == "reinsertion":
+        return ["--memory-refresh-per-sweep", "0"]
+    flags = DOCK.copy()
+    if mode == "memory":
+        flags[flags.index("--dock-probability") + 1] = "0"
+    elif mode in ("guided", "uniform"):
+        # Keep both directions supported in the docking Hastings ratio.
+        flags[flags.index("--dock-uniform-weight") + 1] = (
+            "1e-9" if mode == "guided" else "0.999999999"
+        )
+    if mode != "both":
+        flags.append("--no-reinsertion")
+    return flags
+
+
 def pose(x, r):
     return dict(
         position=x.tolist(),
@@ -29,23 +45,27 @@ def fragment(root, row, shape, size):
 
     src, dst = row["source"], row["id"]
     info = row["relaxation"]
-    cell, center = np.array(info["cell"]), np.array(info["center"])
-    inv = np.linalg.inv(cell)
     xyz = np.array([a["center"] for a in shape["atoms"]])
     aligned, _, _ = aligned_shape(root, src, dst)
     q, shift = kabsch(aligned, xyz)
     np.testing.assert_allclose(xyz @ q.T + shift, aligned, atol=1e-6)
     q = np.array(info["rotation"]) @ q
+    return lattice_fragment(info, q, row["operations"], row["space_group"], size)
+
+
+def lattice_fragment(info, q, operations, space_group, size):
+    cell, center = np.array(info["cell"]), np.array(info["center"])
+    inv = np.linalg.inv(cell)
 
     def site(g):
         r = cell @ (np.array(g.rot) / g.DEN) @ inv
         return r @ center + cell @ (np.array(g.tran) / g.DEN) - center, r @ q
 
-    generators = [gemmi.Op(s) for s in row["operations"]]
-    order = len(gemmi.find_spacegroup_by_name(row["space_group"]).operations())
+    generators = [gemmi.Op(s) for s in operations]
+    order = len(gemmi.find_spacegroup_by_name(space_group).operations())
     if not connectivity(generators, order)[1]:
         raise ValueError("seed needs a connected transfer lattice")
-    generators += [g.inverse() for g in generators if g != g.inverse()]
+    generators += [g.inverse() for g in generators if g.inverse() not in generators]
     # Grow through true contacting neighbors, preferring sites nearest the origin.
     selected = {}
     frontier = {gemmi.Op(): site(gemmi.Op())}
@@ -88,7 +108,7 @@ def close(x, r, y, s):
     return np.linalg.norm(x - y) < 4 and (r * s).sum() > 1 + 2 * np.cos(np.deg2rad(25))
 
 
-def measure(frame, seed, xyz, radii, fixed):
+def measure(frame, seed, xyz, radii, fixed, *, bulk=False):
     """Count actual 4 A contacts, not just proximity to a reference pose."""
     n = len(seed["poses"])
     x, r = arrays(frame["poses"])
@@ -106,17 +126,20 @@ def measure(frame, seed, xyz, radii, fixed):
     contacts = set()
     bound = 2 * np.linalg.norm(xyz, axis=1).max() + 4
     for i, j in cKDTree(x).query_pairs(bound):
-        if i >= n or (fixed and j < n and frame["sweep"]):
+        if (i >= n and not bulk) or (fixed and j < n and frame["sweep"]):
             continue
         pairs = tree(i).sparse_distance_matrix(tree(j), 4.0, output_type="coo_matrix")
         if pairs.nnz:
             if np.any(pairs.data < radii[pairs.row] + radii[pairs.col] - 1e-7):
                 raise ValueError("overlap with seed")
             contacts.add((i, j))
-    if frame["sweep"] == 0 and contacts != set(map(tuple, seed["edges"])):
+    internal = {(i, j) for i, j in contacts if j < n}
+    if frame["sweep"] == 0 and internal != set(map(tuple, seed["edges"])):
         raise ValueError("seed contact graph mismatch")
-    attached = {j for i, j in contacts if j >= n}
+    attached = {j for i, j in contacts if i < n <= j}
     result = dict(sweep=frame["sweep"], attached=len(attached))
+    if bulk:
+        result["solution_contacts"] = sum(i >= n for i, j in contacts)
     if fixed:
         sx, sr = arrays(seed["sites"])
         matches = [
@@ -140,7 +163,7 @@ def measure(frame, seed, xyz, radii, fixed):
             ):
                 kept.append((i, j))
         result["retained"] = len(kept)
-        result["seed_contacts"] = sum(j < n for i, j in contacts)
+        result["seed_contacts"] = len(internal)
     return result
 
 
@@ -160,21 +183,57 @@ def run(job):
     settings = argparse.Namespace(**vars(args))
     settings.bodies -= count
     settings.concentration *= settings.bodies / args.bodies
-    cmd = (
-        command(settings, out, model, seed_count=count)
-        + ["--seed-config", str(config)]
-        + DOCK
-    )
+    cmd = command(settings, out, model, seed_count=count) + [
+        "--seed-config",
+        str(config),
+    ]
+    if args.move_scan:
+        cmd += move_flags(args.move)
+    elif args.well_scan:
+        cmd += [
+            "--no-reinsertion",
+            "--memory-refresh-per-sweep",
+            "0",
+            "--epsilon",
+            str(args.epsilon),
+            "--width",
+            "6" if args.epsilon else "0",
+        ]
+    else:
+        cmd += DOCK
     with (out / "run.log").open("w") as log:
         subprocess.run(["nice", *cmd], stdout=log, stderr=subprocess.STDOUT, check=True)
     check = json.loads((out / "final_check.json").read_text())
-    np.testing.assert_allclose(
-        check["chemistry_cached"], check["chemistry_recomputed"], atol=1e-8, rtol=1e-10
-    )
+    for term in ("chemistry", "well"):
+        np.testing.assert_allclose(
+            check[term + "_cached"], check[term + "_recomputed"], atol=1e-8, rtol=1e-10
+        )
+    if args.move_scan:
+        progress = json.loads((out / "progress.jsonl").read_text().splitlines()[-1])
+        if bool(progress["dock_attempts"]) != (
+            args.move not in ("memory", "reinsertion")
+        ) or bool(progress["reinsertion_attempts"]) != (
+            args.move in ("reinsertion", "both")
+        ):
+            raise ValueError("unexpected nonlocal move counts")
+    elif args.well_scan:
+        progress = json.loads((out / "progress.jsonl").read_text().splitlines()[-1])
+        if progress["dock_attempts"] or progress["reinsertion_attempts"]:
+            raise ValueError("nonlocal moves in well scan")
     xyz = np.array([a["center"] for a in shape["atoms"]])
     radii = np.array([a["radius"] for a in shape["atoms"]])
     with (out / "trajectory.jsonl").open() as traj:
-        frames = [measure(json.loads(line), seed, xyz, radii, fixed) for line in traj]
+        frames = [
+            measure(
+                f,
+                seed,
+                xyz,
+                radii,
+                fixed,
+                bulk=args.well_scan and f["sweep"] in (0, args.sweeps),
+            )
+            for f in map(json.loads, traj)
+        ]
     if [f["sweep"] for f in frames] != list(
         range(0, args.sweeps + 1, args.sample_every)
     ):
@@ -205,11 +264,34 @@ def main():
     ap.add_argument("--sample-every", type=int, default=100)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--jobs", type=int, default=4)
+    scan = ap.add_mutually_exclusive_group()
+    scan.add_argument(
+        "--move-scan",
+        action="store_true",
+        help="Release with separate memory, docking and reinsertion controls",
+    )
+    scan.add_argument(
+        "--well-scan",
+        nargs="+",
+        type=float,
+        help="Released local moves only; scan these well depths with and without chemistry",
+    )
+    ap.add_argument("--replicas", type=int, default=1)
     args = ap.parse_args()
     if (
         not 1 < args.size < args.bodies
         or min(args.jobs, args.concentration, args.sweeps, args.sample_every) <= 0
         or args.sweeps % args.sample_every
+        or args.replicas < 1
+        or (not args.well_scan and not args.move_scan and args.replicas != 1)
+        or (
+            args.well_scan
+            and (
+                not np.isfinite(args.well_scan).all()
+                or min(args.well_scan) < 0
+                or len(set(args.well_scan)) != len(args.well_scan)
+            )
+        )
     ):
         ap.error(
             "require 1 < size < bodies and positive sizes with sample-every dividing sweeps"
@@ -228,8 +310,52 @@ def main():
                 seed = fragment(args.root, row, shape, args.size)
             elif current != shape:
                 raise ValueError("different source monomers")
-            for fixed in (False, True):
-                jobs.append((args, run_name, name, shape, model, seed, fixed))
+            if args.move_scan:
+                for replica in range(args.seed, args.seed + args.replicas):
+                    for move in (
+                        "reinsertion",
+                        "memory",
+                        "guided",
+                        "uniform",
+                        "dock",
+                        "both",
+                    ):
+                        settings = argparse.Namespace(**vars(args))
+                        settings.seed, settings.move = replica, move
+                        label = f"{run_name}/{move}/seed-{replica}"
+                        jobs.append((settings, label, name, shape, model, seed, False))
+            elif args.well_scan:
+                for replica in range(args.seed, args.seed + args.replicas):
+                    for epsilon in args.well_scan:
+                        settings = argparse.Namespace(**vars(args))
+                        settings.seed, settings.epsilon = replica, epsilon
+                        suffix = f"eps-{epsilon}/seed-{replica}"
+                        jobs.append(
+                            (
+                                settings,
+                                f"{run_name}/{suffix}",
+                                name,
+                                shape,
+                                model,
+                                seed,
+                                False,
+                            )
+                        )
+                        if not index:
+                            jobs.append(
+                                (
+                                    settings,
+                                    f"control/{suffix}",
+                                    name,
+                                    shape,
+                                    None,
+                                    seed,
+                                    False,
+                                )
+                            )
+            else:
+                for fixed in (False, True):
+                    jobs.append((args, run_name, name, shape, model, seed, fixed))
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, jobs))
     (args.out / "results.json").write_text(json.dumps(results, indent=2))

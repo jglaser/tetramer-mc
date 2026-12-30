@@ -8,8 +8,10 @@ use std::{fs, path::PathBuf};
 use tetramer_mc::{
     geometry::{Placed, Shape, SphereTree},
     math::{Pose, Vec3, dot, matmul, matvec, norm, rotation, sub, transpose},
-    morph_mc::{ChemistryModel, EndpointPatch, compute_body_normals},
+    morph_mc::{ChemistryModel, EndpointPatch, MorphMc, SquareWell, compute_body_normals},
     morphometry::BallGrid,
+    solvation::{GaussConvention, SolvationModel},
+    spherical::Container,
 };
 
 #[derive(Parser)]
@@ -30,6 +32,9 @@ struct Args {
     /// Score externally proposed relative poses from stdin instead of sampling.
     #[arg(long)]
     score_poses: bool,
+    /// Append square-well atom counts for non-overlapping poses.
+    #[arg(long, requires = "score_poses", conflicts_with = "pair_basis")]
+    well_width: Option<f64>,
 }
 
 fn cosine(a: Vec3, b: Vec3) -> f64 {
@@ -72,7 +77,7 @@ fn main() -> Result<()> {
     });
     let grid = BallGrid::new(&xyz, 4.);
     let tree = SphereTree::new(shape)?;
-    let radius = 2. * tree.bound + 4.;
+    let radius = 2. * tree.bound + args.well_width.unwrap_or(0.).max(4.);
     let mut rng = StdRng::seed_from_u64(args.seed);
     let mut active = Vec::new();
     // Strata: excluded volume, contacting, outside the potential.
@@ -115,13 +120,43 @@ fn main() -> Result<()> {
     };
     if args.score_poses {
         let poses: Vec<Pose> = serde_json::from_reader(std::io::stdin().lock())?;
+        let well = if let Some(width) = args.well_width {
+            ensure!(width > 0. && width.is_finite());
+            Some(MorphMc::new(
+                tree.clone(),
+                Container::new(1e6, &tree)?,
+                SolvationModel {
+                    probe: 1.4,
+                    pressure: 0.,
+                    coefficients: vec![[0.; 3]],
+                    atom_types: vec![0; xyz.len()],
+                    gauss_convention: GaussConvention::PatchGaussBonnet,
+                },
+                SquareWell { epsilon: 1., width },
+                vec![origin],
+                vec![true],
+            )?)
+        } else {
+            None
+        };
         let mut scores = Vec::with_capacity(poses.len());
+        let mut counts = Vec::new();
         for p in poses {
             p.validate()?;
             let (kind, e, _, _) = edge(origin, p);
             scores.push((kind, e));
+            if let Some(mc) = &well {
+                counts.push(if kind == 0 {
+                    0
+                } else {
+                    mc.well_pair_between(origin, p)
+                });
+            }
         }
         let mut output = json!({"radius": radius, "scores": scores});
+        if well.is_some() {
+            output["well_counts"] = json!(counts);
+        }
         if args.pair_basis {
             output["pair_counts"] = json!(pair_counts);
         }

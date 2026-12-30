@@ -9,13 +9,21 @@ from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/inductive"))
 import mayer  # noqa: E402
+import site_loss  # noqa: E402
+import joint_site  # noqa: E402
+import negative_factorial as negatives  # noqa: E402
+from factorial_eval import paired_summary  # noqa: E402
+from virial import virials  # noqa: E402
+from site_eval import contrasts  # noqa: E402
 import interface_mixture as joint  # noqa: E402
-from importance_b2 import mixture  # noqa: E402
+from importance_b2 import mixture, well_moment  # noqa: E402
 from generator_test import connectivity, diagnostic  # noqa: E402
 from relax_lattice import neighbors, relax, strains  # noqa: E402
 from relaxed_data import features  # noqa: E402
 from relaxed_eval import compare  # noqa: E402
 from seeded_mc import measure, pose  # noqa: E402
+from site_free_energy import summarize  # noqa: E402
+import stability_analysis as stability  # noqa: E402
 from thermo_data import (  # noqa: E402
     assembly_counts,
     auxiliary_entries,
@@ -25,6 +33,356 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_shuffles_keep_buried_atoms_and_exposure_groups(self):
+        labels = np.arange(7)
+        draws = negatives.permutations(
+            labels,
+            np.array([1.52, 1.7, 1.55, 1.55, 1.52, 1.8, 1.55]),
+            np.array([0.0, 2.0, 4.0, 12.0, 14.0, 2.0, 32.0]),
+            np.random.default_rng(33),
+            32,
+        )
+        for idx in ([0], [1, 2], [3, 4], [5], [6]):
+            np.testing.assert_array_equal(
+                np.sort(draws[:, idx], axis=1), np.tile(idx, (32, 1))
+            )
+        self.assertTrue(np.any(draws[:, 1] == 2))
+
+    def test_label_contrast_pairs_each_interface_only_with_its_shuffles(self):
+        counts = np.array([[1, 0], [0, 1], [1, 0], [0, 3], [1, 2], [2, 1]])
+        bank = (joint.basis(counts), 3)
+        cond = np.array([1.0, -1.0, 0.5, 0.0, -0.2])
+        rng = np.random.default_rng(66)
+        w = rng.normal(size=60) * 0.1
+        value, grad = negatives.shuffle_loss(w, bank, cond)
+        s = np.log1p(bank[0] @ joint.coefficients(w, cond))
+        self.assertAlmostEqual(
+            value, np.logaddexp(0, s[[1, 2, 4, 5]] - s[[0, 0, 3, 3]]).mean()
+        )
+        h = rng.normal(size=60) * 1e-6
+        self.assertAlmostEqual(
+            grad @ (h / 1e-6),
+            (
+                negatives.shuffle_loss(w + h, bank, cond)[0]
+                - negatives.shuffle_loss(w - h, bank, cond)[0]
+            )
+            / 2e-6,
+        )
+
+    def test_dynamic_negative_set_tracks_new_chemistry_without_mutating_control(self):
+        counts = np.repeat([[1, 0], [0, 1]], 32, axis=0)
+        cond = np.array([1.0, 0.0, 0.0, 0.0, 0.0])
+        banks = joint.bank_data([(cond, counts, 100, counts[:1])])
+        w = np.zeros(60)
+        w[0] = 1
+        frozen = joint.mine_banks(w, banks)
+        rank = joint.rank_data(
+            (cond[None, :], np.array([0, 0]), np.array([1, -1]), counts[[0, -1]])
+        )
+        data = dict(
+            rank=rank,
+            weights=np.ones(1),
+            banks=frozen,
+            settings=dict(fixed_pooling=0.0),
+        )
+        w[5] = 3
+        dynamic = negatives.pair_loss(w, data, None, True)[0]
+        static = negatives.pair_loss(w, data, None, False)[0]
+        self.assertGreater(dynamic, static)
+        np.testing.assert_array_equal(frozen[0][5][:, 1], 0.0)
+
+    def test_factorial_effects_average_within_clusters(self):
+        a = np.array([1.0, 1.0, 3.0])
+        x = paired_summary(
+            dict(A=a, B=2 * a, C=a + 1, D=2 * a + 1), np.array([0, 0, 1])
+        )
+        self.assertEqual(x["effects"]["dynamic"]["mean"], 2.0)
+        self.assertEqual(x["effects"]["shuffle"]["mean"], 1.0)
+        self.assertEqual(x["effects"]["interaction"]["mean"], 0.0)
+
+    def test_joint_gradient_with_open_closed_and_excluded_triplets(self):
+        rng = np.random.default_rng(89)
+        counts = np.array([[1, 0], [0, 1], [2, 3]])
+        indices = np.array(
+            [
+                [-1, -1, -1],
+                [-1, -1, -2],
+                [-1, -1, 0],
+                [-1, 1, -1],
+                [-1, 1, -2],
+                [-1, 1, 2],
+                [0, 1, -1],
+                [0, 1, -2],
+                [0, 1, 2],
+            ]
+        )
+        strata = np.zeros((3, 3, 7))
+        strata[:, :, 2] = np.where(
+            indices[:, 2] < 0, (indices[:, 2] == -2) * 2, 1
+        ).reshape(3, 3)
+        strata[2, :, 4:] = rng.uniform(-1, 1, (3, 3))
+        bank = dict(
+            counts=np.array([[1, 1], [1, 1]]),
+            pair_counts=counts,
+            triangle_indices=indices,
+            strata=strata,
+            features=rng.uniform(-0.1, 0.1, (3, 3, 8)),
+        )
+        data = joint_site.triple_bank(bank, np.eye(16)[:2])
+        cond = np.array([1.0, -1.0, 0.2, 0.0, 0.5])
+        pair = np.zeros(60)
+        pair[::5] = 0.8
+        params = np.r_[np.linspace(1.2, 1.8, 8), np.full(8, 0.01)]
+        g = mayer.wedge_coefficients(params)[0]
+        a = joint.coefficients(pair, cond)
+        energy = -np.log1p(joint.basis(counts) @ a)
+        bank["energies"] = energy[:2]
+        strata[:, :, [0, 1, 3]] = np.r_[energy, 0.0, 0.0][indices].reshape(3, 3, 3)
+        b3 = joint_site.angular_loss(a, g, data)[-1]
+        self.assertGreater(abs(b3), 1)
+        self.assertAlmostEqual(b3, virials(bank, 0.0, np.inf, g[:8], g[8:], True)[-1])
+        site = (
+            np.array([True, False]),
+            np.log([3.0, 2.0]),
+            np.array([0, 1]),
+            np.eye(16)[:2],
+        )
+        sample = (site, np.array([0, 0, 1]), joint.basis(counts), energy)
+        np.testing.assert_allclose(site_loss.reweight(sample, a)[0][1], site[1])
+
+        def objective(w, reference):
+            return joint_site.objective(
+                w[:60],
+                w[60:],
+                lambda p: (0.0, np.zeros_like(p)),
+                [data],
+                [1.0],
+                [sample],
+                [cond],
+                (0.01, 0.7, 0.3),
+                [reference],
+            )
+
+        w = np.r_[pair, params]
+        fixed = np.exp(-strata[2, 1:, [0, 1, 3]].sum(axis=0))
+        self.assertAlmostEqual(objective(w, None)[0], objective(w, fixed)[0])
+        for ref in (None, fixed):
+            _, grad = objective(w, ref)
+            for direction in rng.normal(size=(4, len(w))):
+                h = 1e-6 * direction
+                numerical = (objective(w + h, ref)[0] - objective(w - h, ref)[0]) / 2e-6
+                np.testing.assert_allclose(grad @ direction, numerical, rtol=1e-6)
+
+    def test_split_specificity_ignores_density_and_shared_binding_gain(self):
+        site = (
+            np.array([True, False]),
+            np.log([2.0, 6.0]),
+            np.array([0, 1]),
+            np.ones((2, 1)),
+        )
+        for density, g in [(1e-8, 0.0), (1.0, 2.0)]:
+            loss, grad = site_loss.split_loss(np.array([g]), site, density, 0.0, 1.0)
+            self.assertAlmostEqual(loss, np.log(4))
+            np.testing.assert_allclose(grad, 0, atol=1e-14)
+
+    def test_split_loss_has_separate_gradients_and_handles_missing_alternatives(self):
+        site = (
+            np.array([True, False, True]),
+            np.log([2.0, 6.0, 1.0]),
+            np.array([0, 1, 1]),
+            np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]),
+        )
+        g = np.array([0.2, -0.1])
+
+        def objective(v):
+            return site_loss.split_loss(v, site, 0.25, 0.1, 0.3)
+
+        loss, grad = objective(g)
+        self.assertAlmostEqual(
+            loss, 0.1 * np.log1p(4 / 3.4) + 0.3 * np.log1p(6 * 1.2 * 0.9 / 3.4)
+        )
+        for i, h in enumerate(np.eye(2) * 1e-6):
+            self.assertAlmostEqual(
+                grad[i], (objective(g + h)[0] - objective(g - h)[0]) / 2e-6
+            )
+        only = (np.array([True]), np.log([2.0]), np.array([0]), site[3][:1])
+        loss, grad = site_loss.split_loss(g, only, 0.25, 0.1, 0.3)
+        self.assertAlmostEqual(loss, 0.1 * np.log1p(4 / 2.4))
+        np.testing.assert_allclose(grad, [-0.1 / (1.6 * 1.2), 0.0])
+
+    def test_growth_contrast_pairs_blocks_before_cluster_averaging(self):
+        def block(gain, selectivity):
+            return dict(
+                baseline=dict(loss=5.0, log_native_odds=-5.0, log_selectivity=0.0),
+                fit=dict(
+                    loss=5.0 - gain,
+                    log_native_odds=-5.0 + gain,
+                    log_selectivity=selectivity,
+                ),
+            )
+
+        result = contrasts(
+            {
+                "a": dict(cluster="x", blocks=[block(1, 0.5), block(3, 1.5)]),
+                "b": dict(cluster="x", blocks=[block(2, 1), block(2, None)]),
+                "c": dict(cluster="y", blocks=[block(4, 1), block(4, 1)]),
+            }
+        )
+        self.assertEqual(result["log_native_gain"]["mean"], 3)
+        self.assertEqual(result["log_alternative_gain"]["mean"], 2)
+        self.assertEqual(result["log_selectivity_gain"]["structures"], 2)
+
+    def test_surface_cut_retains_two_neighbors_and_their_backing_layer(self):
+        import gemmi
+
+        info = dict(
+            cell=np.eye(3) * 20,
+            center=np.zeros(3),
+            rotation=np.eye(3),
+            operations=[
+                "x+1,y,z",
+                "x-1,y,z",
+                "x,y+1,z",
+                "x,y-1,z",
+                "x,y,z+1",
+                "x,y,z-1",
+            ],
+        )
+        group = gemmi.find_spacegroup_by_name("P 1")
+        bulk = site_loss.environment(info, group, 10)
+        cut = site_loss.environment(info, group, 10, surface=True)
+        self.assertEqual(cut[0], bulk[0])
+        arms = [
+            np.array(p["position"]) for p in cut if np.linalg.norm(p["position"]) == 20
+        ]
+        self.assertEqual(len(arms), 2)
+        for arm in arms:
+            self.assertIn((2 * arm).tolist(), [p["position"] for p in cut])
+        info["operations"].reverse()
+        self.assertEqual(
+            sorted(p["position"] for p in cut),
+            sorted(
+                p["position"]
+                for p in site_loss.environment(info, group, 10, surface=True)
+            ),
+        )
+
+    def test_vacancy_alternative_and_two_native_wedges(self):
+        site = (
+            np.array([True, False]),
+            np.log([2.0, 6.0]),
+            np.array([0, 0]),
+            np.array([[1.0, 0.0], [0.0, 1.0]]),
+        )
+        loss, grad, stats = site_loss.occupancy(np.array([1.0, 2.0]), site, 0.5)
+        self.assertAlmostEqual(loss, -np.log(0.6))
+        self.assertAlmostEqual(stats["empty"], 0.1)
+        self.assertAlmostEqual(stats["alternative"], 0.3)
+        self.assertAlmostEqual(stats["log_selectivity"], np.log(2))
+        self.assertAlmostEqual(stats["alternative_ess"], 1)
+        np.testing.assert_allclose(grad, [-0.4 / 2, -0.4 / 3])
+
+    def test_no_alternative_draws_do_not_imply_perfect_selectivity(self):
+        site = (
+            np.array([True]),
+            np.zeros(1),
+            np.array([], dtype=int),
+            np.empty((0, 2)),
+        )
+        _, _, stats = site_loss.occupancy(np.zeros(2), site, 1.0)
+        self.assertIsNone(stats["log_selectivity"])
+        self.assertEqual(stats["alternative_ess"], 0)
+
+    def test_vacancy_gradient_through_mayer_constraints(self):
+        x = np.eye(10)[:2]
+        x[:, 3] = [-0.3, 0.5]
+        site = (
+            np.array([True, False, True]),
+            np.log([2.0, 6.0, 1.0]),
+            np.array([0, 1]),
+            x,
+        )
+        example = (x, x.mean(0), 0.0, np.zeros(10), np.zeros((10,) * 3))
+
+        def objective(w):
+            return site_loss.combined(w, [example], [1.0], [site], 0.1, 0.5)
+
+        w = np.linspace(-0.2, 0.3, 10)
+        _, grad = objective(w)
+        for i, h in enumerate(np.eye(10) * 1e-6):
+            self.assertAlmostEqual(
+                grad[i], (objective(w + h)[0] - objective(w - h)[0]) / 2e-6
+            )
+
+    def test_registered_edge_crossing_skew_periodic_boundary(self):
+        matrix = np.array([[80.0, -40.0, 0.0], [0.0, 70.0, 0.0], [0.0, 0.0, 90.0]])
+        cell = dict(matrix=matrix, inverse=np.linalg.inv(matrix))
+        x = np.array([0.0, 3.8, 0.0])
+        poses = [pose(np.zeros(3), np.eye(3)), pose(x + matrix[:, 1], np.eye(3))]
+        edges = [[0, 1]]
+        native = stability.relative(poses, edges, cell)
+        np.testing.assert_allclose(native[0], [x], atol=1e-12)
+        poses[1] = pose(x, np.eye(3))
+        stats = stability.measure(
+            poses, edges, dict(poses=poses, edges=edges), native, native, cell
+        )
+        self.assertEqual(stats["kept"], 1)
+        self.assertEqual(stats["alternative"], 0)
+
+    def test_fragment_graph_separates_replacements_and_misregistered_edges(self):
+        p = [pose(np.array([x, 0.0, 0.0]), np.eye(3)) for x in (0, 3.8, 7.6)]
+        seed = dict(
+            poses=p,
+            edges=[[0, 1], [1, 2]],
+            sites=[dict(**pose(np.array([-3.8, 0.0, 0.0]), np.eye(3)), neighbors=[0])],
+        )
+        frame = [p[0], p[1], pose(np.array([3.8, 3.8, 0.0]), np.eye(3)), p[2]]
+        stats = stability.measure(
+            frame,
+            [[0, 1], [1, 2], [1, 3]],
+            seed,
+            stability.relative(p, seed["edges"]),
+            stability.templates(seed),
+        )
+        self.assertEqual(stats["kept"], 1)
+        self.assertEqual(stats["alternative"], 1)
+        self.assertEqual(stats["largest"], 2)
+        self.assertEqual(stats["degree"], [1, 1, 0])
+        self.assertEqual(stability.graph(3, [])[1], 1)
+
+    def test_site_free_energy_uses_mean_volume_and_ideal_reservoir(self):
+        # At one molar, a volume of 1e27/N_A A^3 gives equal odds.
+        volume = 1e27 / 6.02214076e23
+        blocks = [dict(K=k * volume, ess=1, max_share=1) for k in (0.5, 1.5)]
+        result = summarize(blocks, 1e6)
+        self.assertAlmostEqual(result["detach_kt"], 0.0)
+        self.assertAlmostEqual(result["max_share"], 0.75)
+        self.assertAlmostEqual(summarize(blocks, 1e5)["detach_kt"], -np.log(10))
+
+    def test_well_moment_includes_outer_shell_but_not_hard_overlaps(self):
+        result = well_moment(
+            np.array([0, 1, 2]),
+            -np.log([10, 2, 3]),
+            np.array([1.0, 1.0, 2.0]),
+        )
+        self.assertAlmostEqual(result["b2"], -1.0)
+        self.assertAlmostEqual(result["max_share"], 0.5)
+
+    def test_solution_contacts_are_not_seed_attachments(self):
+        poses = [pose(np.array([x, 0.0, 0.0]), np.eye(3)) for x in (0, 3.8, 7.6, 11.4)]
+        seed = dict(poses=poses[:2], edges=[(0, 1)])
+        result = measure(
+            dict(sweep=0, poses=poses),
+            seed,
+            np.zeros((1, 3)),
+            np.array([1.7]),
+            False,
+            bulk=True,
+        )
+        self.assertEqual(result["solution_contacts"], 1)
+        self.assertEqual(result["attached"], 1)
+        self.assertEqual(result["retained"], 1)
+
     def test_pinned_growth_requires_contact_and_registration(self):
         seed = dict(
             poses=[pose(np.zeros(3), np.eye(3))],

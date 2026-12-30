@@ -2,7 +2,7 @@
 //! (`tetramer_mc::morph_mc`). `calibrate` counts square-well pairs of environments
 //! (neighbour poses relative to body 0); `run` samples a fixed seed plus free bodies.
 #![recursion_limit = "256"]
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use rand_distr::{Distribution, StandardNormal};
@@ -203,6 +203,9 @@ enum Cmd {
         /// Hard-sphere morphometric solvation on (default) or off (square well only).
         #[arg(long)]
         no_solvation: bool,
+        /// Replace uniform single-body reinsertions with medium local moves.
+        #[arg(long)]
+        no_reinsertion: bool,
         /// JSON list of relative poses (B relative to A) for docking proposals.
         #[arg(long)]
         dock_components: Option<PathBuf>,
@@ -508,7 +511,18 @@ fn start_state(
             placed.push(pl);
         }
     }
+    // Bounding spheres can jam for elongated monomers even in dilute solution.
+    let gap = cfg
+        .as_ref()
+        .and_then(|v| v.get("initial_surface_gap"))
+        .map(|v| v.as_f64().filter(|g| *g >= 0.).context("invalid initial_surface_gap"))
+        .transpose()?;
+    let mut attempts = 0;
     while poses.len() < seed_count + free_bodies {
+        if gap.is_some() {
+            attempts += 1;
+            ensure!(attempts <= 1_000_000, "initial placement stalled at {} poses", poses.len());
+        }
         let x: [f64; 3] = std::array::from_fn(|_| (2. * rng.random::<f64>() - 1.) * radius);
         let q: [f64; 4] = std::array::from_fn(|_| StandardNormal.sample(&mut rng));
         let qn = q.iter().map(|v| v * v).sum::<f64>().sqrt();
@@ -519,11 +533,10 @@ fn start_state(
         if norm(x) > radius || !wall.contains(p) {
             continue;
         }
-        // Start free bodies out of contact (centres at least 2 bound + 4 A apart).
-        if poses
-            .iter()
-            .any(|o| norm(sub(o.position, x)) < 2. * tree.bound + 4.)
-        {
+        if poses.iter().any(|&o| match gap {
+            Some(g) => tree.within_gap(p, o, g),
+            None => norm(sub(o.position, x)) < 2. * tree.bound + 4.,
+        }) {
             continue;
         }
         let pl = Placed::new(p);
@@ -938,6 +951,7 @@ fn main() -> Result<()> {
             epsilon,
             width,
             no_solvation,
+            no_reinsertion,
             dock_components,
             dock_model,
             dock_probability,
@@ -1131,7 +1145,11 @@ fn main() -> Result<()> {
                 "memory_refresh_per_sweep": memory_refresh_per_sweep,
                 "memory_only": memory_only,
                 "sample_every": sample_every, "seed": seed,
-                "moves": "uniform free body; 0.5 tiny (0.1 A, 1 deg) / 0.45 medium (0.5 A, 4 deg) / 0.05 uniform reinsertion; optional FK rigid cluster + half-turn GCA",
+                "moves": if no_reinsertion {
+                    "uniform free body; 0.5 tiny (0.1 A, 1 deg) / 0.5 medium (0.5 A, 4 deg); optional FK rigid cluster + half-turn GCA"
+                } else {
+                    "uniform free body; 0.5 tiny (0.1 A, 1 deg) / 0.45 medium (0.5 A, 4 deg) / 0.05 uniform reinsertion; optional FK rigid cluster + half-turn GCA"
+                },
                 "energy": "exact hard-sphere White Bear II morphometry (eta 0.383, R 1.4) + atom square well + like-charge + chemistry residual; exact hard cores and wall"});
             fs::write(
                 out.join("config.json"),
@@ -1267,7 +1285,7 @@ fn main() -> Result<()> {
                     let u = rng.random::<f64>();
                     let mv = if u < 0.5 {
                         tiny
-                    } else if u < 0.95 {
+                    } else if no_reinsertion || u < 0.95 {
                         medium
                     } else {
                         reinsert

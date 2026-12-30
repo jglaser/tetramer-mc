@@ -5,6 +5,7 @@ import ReversibleSampling
 #print axioms ReversibleSampling.Quenched.total_variance
 #print axioms ReversibleSampling.Quenched.joint_balance
 #print axioms ReversibleSampling.Quenched.variance
+#print axioms ReversibleSampling.Quenched.connected_response
 #print axioms ReversibleSampling.Quenched.gaussian_bonus
 #print axioms ReversibleSampling.Quenched.repeat_excess
 #print axioms ReversibleSampling.Quenched.field_norm
@@ -27,6 +28,8 @@ import ReversibleSampling
 #print axioms ReversibleSampling.Quenched.symmetric_replica
 #print axioms ReversibleSampling.Quenched.redistribution
 #print axioms ReversibleSampling.Quenched.redistribution_nonneg
+#print axioms ReversibleSampling.Quenched.observed_loop
+#print axioms ReversibleSampling.Quenched.repeated_plaquette
 
 #print axioms ReversibleSampling.RepeatDock.kernel_swap
 #print axioms ReversibleSampling.RepeatDock.score_swap

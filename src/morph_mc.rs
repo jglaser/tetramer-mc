@@ -617,7 +617,19 @@ impl ChemistryModel {
         grid: &BallGrid,
         active: &[(usize, Vec3)],
         geometry: Option<(&[Vec3], crate::math::Mat3)>,
+        histogram: Option<&mut [usize]>,
+    ) -> Option<(f64, [EndpointPatch; 2])> {
+        self.endpoint_with_incidence(centers, grid, active, geometry, histogram, None)
+    }
+
+    pub fn endpoint_with_incidence(
+        &self,
+        centers: &[Vec3],
+        grid: &BallGrid,
+        active: &[(usize, Vec3)],
+        geometry: Option<(&[Vec3], crate::math::Mat3)>,
         mut histogram: Option<&mut [usize]>,
+        mut incidence: Option<&mut Vec<usize>>,
     ) -> Option<(f64, [EndpointPatch; 2])> {
         let mut energy = 0.;
         let mut count = 0usize;
@@ -629,6 +641,9 @@ impl ChemistryModel {
                 let d2 = x * x + y * y + z * z;
                 if d2 <= 16. {
                     count += 1;
+                    if let Some(atoms) = incidence.as_deref_mut() {
+                        atoms.extend([i, j]);
+                    }
                     if self.interface_weights.is_empty() {
                         let [a0, a1] = self.endpoint_atoms[i];
                         let [b0, b1] = self.endpoint_atoms[j];

@@ -2885,3 +2885,158 @@ runs retain 60-83% of edges and 26-32 connected original molecules.
 The universal choice under the same fields retains 78.8% on average,
 versus 72.0% matched. No two-contact recruitment occurred in either
 batch. See `docs/quenched-chemistry.tex` for the full crossover matrix.
+
+### Cycle rank and repeated interfaces
+
+```bash
+mc=/vast/xvg/crystal-inductive/mc
+for stage in prepare score siblings analyze; do
+  OPENBLAS_NUM_THREADS=1 python tools/inductive/cycle_selection.py \
+    "$mc/replica-entropy-1" "$mc/reselection-1" target/release \
+    "$mc/cycle-selection-2" --stage "$stage" --jobs 12 || break
+done
+```
+
+Use a fresh destination for generation, or just `analyze` for existing
+blocks. Use the solution trajectories above (314, plus 317 for 2RCQ
+and 4MPA). Shuffle frames from sweep 300 onward. Search up to 3000
+eligible connected induced sets per frame for eight-body cuts with
+7, 8, 9 or 12 contacts. Take at most one per count per frame, up to
+12 candidates per count and source, excluding strict repeats. Reject
+potentially overlapping pose caps within each library. Keep up to four
+per discovery Hamiltonian, balanced across U/A/B. Use an equal-length
+prefix of the geometric P1 bank at each rank. The minimum supported
+size across compared ranks sets both family sizes for each protein.
+This bounded search need not find every possible cut.
+
+`summary.json` compares the change in crystal-minus-aggregate log mass
+per molecule on turning on the fields, relative to the same change for
+trees. Use the previous SMC settings and bootstrap proteins, not cuts.
+Nine proteins supported one loop, with 3-12 states per library.
+The first-loop contrast was +0.191 (95% interval +0.078 to +0.321;
+seven positive proteins). Separate blocks gave +0.160 and +0.211;
+minimum incremental ESS was 8.3/96. The aggregate shift fell by 0.147
+while the crystal shift rose by 0.044. The fixed-occupancy and
+reweighting contributions to the contrast were +0.066 and +0.125.
+The relative entropy contribution changed by -0.081, not a selective
+loss of disordered entropy.
+
+`siblings-summary.json` uses the same cyclic aggregates where a
+nonrepeating tree can be made by replacing one degree-two cycle
+vertex with an external leaf in the same frame. Rebalance by discovery
+source. Across 60 pairs from eight proteins the contrast was +0.143
+(+0.002 to +0.313; separate blocks +0.135 and +0.155). The four
+proteins supporting two cycles (4QHW, 5DLY, 6IZY, 8RSQ) gave +0.022
+and -0.111 for one and two cycles relative to trees. No rank-five
+comparison was supported. The apparent first-loop effect depends on
+the panel and library size; this is not evidence of monotonicity or
+growth. See the manuscript for the distinction between observed loop
+closure and compatibility of independently preferred interfaces.
+
+### Fresh trajectory and packing banks for the cycle test
+
+```bash
+mc=/vast/xvg/crystal-inductive/mc
+out="$mc/cycle-replication-1"
+export OPENBLAS_NUM_THREADS=1
+python tools/inductive/cycle_replication.py "$mc/replica-entropy-1" \
+  "$mc/reselection-1" target/release "$out" --jobs 12
+for seed in 404 405; do
+  for stage in prepare score siblings analyze; do
+    python tools/inductive/cycle_selection.py "$mc/replica-entropy-1" \
+      "$out/$seed" target/release "$out/$seed/cycles" \
+      --stage "$stage" --jobs 12 || break 2
+  done
+done
+python tools/inductive/cycle_replication.py "$mc/replica-entropy-1" \
+  "$mc/reselection-1" target/release "$out" --original "$mc/cycle-selection-2"
+```
+
+Generate in a fresh directory. The last command alone regenerates
+`intervals.json` from completed summaries. Seeds 404 and 405 use P1
+indices 12-23 and 24-35 respectively (zero-based, after the original
+0-11). If the overlap test rejects a P1 cut, truncate to the last
+complete triplet before it. Keep the original proteins, calibrated
+fields, SMC settings and geometric selection rules. These are new
+trajectory and packing samples, not independent proteins or new fields.
+
+The primary replication estimate is the average first-loop contrast
+over fresh banks within each supported protein, then over proteins.
+For rank two, compute both the difference from trees and the increment
+from rank one on the same eligible subset, with the same library
+sizes. The shared-core control and the intersection of all three
+panels are sensitivity analyses. Report pointwise 95% Student intervals
+using the standard deviation of protein means divided by the square
+root of the number of proteins. The bootstrap is also saved. Neither
+method corrects selection on availability of cyclic fragments.
+
+| Contrast (log mass per molecule) | Original, n | Fresh, n | Fresh 95% interval |
+|---|---:|---:|---:|
+| First loop minus tree | +0.191, 9 | +0.017, 10 | [-0.202, +0.236] |
+| First loop minus sibling tree | +0.143, 8 | -0.003, 8 | [-0.140, +0.133] |
+| Two loops minus tree | -0.111, 4 | +0.027, 5 | [-0.153, +0.207] |
+| Two loops minus one loop, matched panel | -0.133, 4 | -0.092, 5 | [-0.254, +0.070] |
+
+The fresh first-loop effects were +0.101 and -0.014 separately;
+their RMS difference on eight shared proteins was 0.350. On the seven
+proteins common to all three banks, the original +0.129 became -0.008.
+The original and fresh banks combined give +0.109 [-0.095, +0.313]
+over 11 proteins. Minimum incremental ESS was 4.5/96 among the 6552
+new SMC blocks; the two block estimates in each fresh bank were
+(+0.122, +0.069) and (-0.045, +0.033). Finite-particle bias remains
+possible. The first-loop preference did not replicate; neither an
+explicit repeat energy nor an assumption of periodicity enters the
+solution simulations.
+
+### Calibrated contact susceptibility
+
+```bash
+cargo build --release --bin crystal-probe --bin endpoint-virial
+mc=/vast/xvg/crystal-inductive/mc
+for stage in sample analyze; do
+  OPENBLAS_NUM_THREADS=1 python tools/inductive/contact_response.py \
+    "$mc/replica-entropy-1" "$mc/cycle-replication-1" target/release \
+    "$mc/contact-response-1" --stage "$stage" --jobs 12 || break
+done
+```
+
+Use a fresh destination if inputs change. `sample` replays the two
+blocks of each matched seven- and eight-contact cut from seeds 404
+and 405, verifying log mass, hard reference and mean energy against
+the previous run. `--incidence` records both monomer atom indices for
+each atom pair, preserving multiplicity. `analyze` reconstitutes the
+dilute fit bank, checks its offsets, and builds `response.json` and
+`summary.json`. The pooled summary uses all endpoint particles and
+mass-weighted blocks. `zero` is the universal GP alone; `field` is
+the mean of the two fixed sigma-one evaluations. `loop` and `tree`
+are crystal minus aggregate; `interaction` is loop minus tree.
+
+The `aligned_` terms align molecule labels within a common basin and
+average over relative permutations between different basins. Unprefixed
+edge terms randomize the product-of-means labels even within a basin;
+`within_` terms instead compute connected covariances separately inside
+each basin. `repeat` is a subset of `disjoint`, never an additional
+contribution. `between` is the variance of conditional mean scores.
+The sum of the three edge terms plus `calibration` equals `net`, with
+the same total under either labeling convention. These are local
+curvatures for fixed libraries, not field-integrated free energies.
+
+Replayed 4752 blocks (96 particles each). At zero atom field the
+one-loop net response difference was +0.229 [0.099, 0.359] across ten
+proteins; separate blocks gave +0.231 and +0.231. Trees gave +0.131,
+leaving a loop increment of +0.098 [-0.036, 0.231]. Between-packing
+variation accounted for +0.219 of the +0.238 pre-calibration difference.
+Aligned repeated disjoint pairs contributed +0.174 [0.125, 0.224],
+but only -0.0003 [-0.0026, 0.0020] inside individual basins.
+
+`fresh-*` reweights the same baseline particles with 128 independent
+Gaussian directions and their negatives, recalibrating each one.
+`poor_mass` is the maximum across protein/bank/family/rank of the
+direction-averaged fraction of tilted mass on blocks whose conditional
+importance ESS is below 10% of the particle count. At sigma 0.25, 0.5
+and 1 this was 0%, 0.35% and 25.6%. On the two known unit fields,
+reweighted minus directly integrated log mass changes averaged -0.008
+per molecule (RMS 0.054). This overlap diagnostic does not account
+for SMC genealogy. At sigma 0.25 the measured one-loop change +0.0144
+agrees with the predicted +0.0143. No discovery runs used these
+additional fields, so this does not supersede the field-adapted test.

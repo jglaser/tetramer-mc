@@ -32,6 +32,9 @@ struct Args {
     /// Score externally proposed relative poses from stdin instead of sampling.
     #[arg(long)]
     score_poses: bool,
+    /// Emit both monomer atom indices per atom pair, for contacting poses only.
+    #[arg(long, requires = "score_poses")]
+    incidence: bool,
     /// Append square-well atom counts for non-overlapping poses.
     #[arg(long, requires = "score_poses", conflicts_with = "pair_basis")]
     well_width: Option<f64>,
@@ -49,6 +52,7 @@ fn main() -> Result<()> {
     model.prepare_endpoints(&shape)?;
     let mut basis = Vec::new();
     let mut pair_counts = Vec::new();
+    let mut incidence = Vec::new();
     let mixture = args.pair_basis && !model.interface_weights.is_empty();
     if args.pair_basis && !mixture {
         // Probe the production kernel with unit coefficients, including both
@@ -93,8 +97,19 @@ fn main() -> Result<()> {
         tree.active_atoms_in_frame(&r, &t, &u, 4., &mut active);
         let geometry = normals.as_deref().map(|n| (n, r));
         let mut hist = mixture.then(|| vec![0usize; model.interface_weights[0].len()]);
-        match model.endpoint_contact_features(&xyz, &grid, &active, geometry, hist.as_deref_mut()) {
+        let mut atoms = Vec::new();
+        match model.endpoint_with_incidence(
+            &xyz,
+            &grid,
+            &active,
+            geometry,
+            hist.as_deref_mut(),
+            args.incidence.then_some(&mut atoms),
+        ) {
             Some((e, patches)) => {
+                if args.incidence {
+                    incidence.push(atoms);
+                }
                 if let Some(row) = hist {
                     pair_counts.push(row);
                 } else if args.pair_basis {
@@ -154,6 +169,9 @@ fn main() -> Result<()> {
             }
         }
         let mut output = json!({"radius": radius, "scores": scores});
+        if args.incidence {
+            output["incidence"] = json!(incidence);
+        }
         if well.is_some() {
             output["well_counts"] = json!(counts);
         }

@@ -46,7 +46,7 @@ fn joint_cap_partition_counts_overlaps_and_lost_contacts() {
         .arg("basin")
         .arg(&dir)
         .arg(reference)
-        .args(["101", "1024", "4"])
+        .args(["101", "1024", "4", "--incidence"])
         .output()
         .unwrap();
     fs::remove_dir_all(dir).unwrap();
@@ -56,6 +56,16 @@ fn joint_cap_partition_counts_overlaps_and_lost_contacts() {
         String::from_utf8_lossy(&result.stderr)
     );
     let v: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let samples = v["incidence"].as_array().unwrap();
+    assert_eq!(samples.len(), 1024);
+    let mut bound = 0;
+    for sample in samples {
+        if !sample.as_array().unwrap().is_empty() {
+            assert_eq!(sample, &serde_json::json!([[0, 1, [0, 0]]]));
+            bound += 1;
+        }
+    }
+    assert_eq!(v["mean_energy"].as_f64().unwrap(), -(bound as f64) / 1024.);
     // The difference of two independent ball samples has radial density
     // proportional to r^2 times the intersection volume of two balls.
     let cdf = |d: f64| {

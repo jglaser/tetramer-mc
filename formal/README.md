@@ -16,6 +16,12 @@ frozen component of the Markov state. See
 [`quenched-chemistry.tex`](../docs/quenched-chemistry.tex) for the
 partition-function tilt, variance decomposition, Gaussian repeat bonus
 and the limits of the correspondence to the local repeat interaction.
+`observed_loop` proves that pose-derived relative transforms telescope;
+`repeated_plaquette` distinguishes the commutation constraint on two
+independently chosen transforms reused on opposite edges.
+`connected_response` expands the finite trace covariance of the total
+score into connected edge correlations. It does not formalize Gaussian
+integration by parts or assert a sign for a phase difference.
 
 `ReversibleSampling/Balance.lean` starts with any measurable kernel
 `A(x,dy)` of mass at most one and defines

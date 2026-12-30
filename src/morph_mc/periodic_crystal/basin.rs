@@ -125,6 +125,51 @@ fn resample(pop: &mut Vec<Particle>, logw: &[f64], rng: &mut StdRng) -> Result<(
 }
 
 pub fn run(dir: &Path, reference: &Path, seed: u64, particles: usize, steps: usize) -> Result<()> {
+    run_with_incidence(dir, reference, seed, particles, steps, false)
+}
+
+fn incidence(mc: &MorphMc, state: &Particle) -> Result<Vec<(usize, usize, Vec<usize>)>> {
+    let mut edges = Vec::new();
+    let mut active = Vec::new();
+    for (i, links) in state.graph.iter().enumerate() {
+        for link in links.iter().filter(|link| link.other > i) {
+            let j = link.other;
+            let (p, q) = (state.poses[i], state.poses[j]);
+            let r = matmul(transpose(rotation(q.orientation)), rotation(p.orientation));
+            mc.tree.active_atoms_in_frame(
+                &r,
+                &q.inverse(p.position),
+                &p.inverse(q.position),
+                4.,
+                &mut active,
+            );
+            let mut atoms = Vec::new();
+            let (energy, _) = mc
+                .chem
+                .endpoint_with_incidence(
+                    &mc.centers,
+                    &mc.template_grid,
+                    &active,
+                    None,
+                    None,
+                    Some(&mut atoms),
+                )
+                .ok_or_else(|| anyhow::anyhow!("missing sampled contact"))?;
+            ensure!(!atoms.is_empty() && (energy - link.energy).abs() < 1e-7);
+            edges.push((i, j, atoms));
+        }
+    }
+    Ok(edges)
+}
+
+pub fn run_with_incidence(
+    dir: &Path,
+    reference: &Path,
+    seed: u64,
+    particles: usize,
+    steps: usize,
+    emit_incidence: bool,
+) -> Result<()> {
     let centers: Vec<Pose> = serde_json::from_slice(&fs::read(reference)?)?;
     let tree = SphereTree::new(serde_json::from_slice(&fs::read(dir.join("shape.json"))?)?)?;
     let chem: ChemistryModel = serde_json::from_slice(&fs::read(dir.join("endpoint.json"))?)?;
@@ -220,13 +265,18 @@ pub fn run(dir: &Path, reference: &Path, seed: u64, particles: usize, steps: usi
         let (_, fresh) = bulk.rebuild()?;
         ensure!((fresh - state.energy).abs() < 1e-7, "basin energy drift");
     }
-    println!(
-        "{}",
-        serde_json::json!({
-            "initial":initial,"log_hard":hard,"log_z":log_z,"min_ess":min_ess,
-            "acceptance":accepted as f64/(steps*particles*centers.len()) as f64,
-            "mean_energy":pop.iter().map(|p|p.energy).sum::<f64>()/particles as f64
-        })
-    );
+    let mut output = serde_json::json!({
+        "initial":initial,"log_hard":hard,"log_z":log_z,"min_ess":min_ess,
+        "acceptance":accepted as f64/(steps*particles*centers.len()) as f64,
+        "mean_energy":pop.iter().map(|p|p.energy).sum::<f64>()/particles as f64
+    });
+    if emit_incidence {
+        let samples = pop
+            .iter()
+            .map(|p| incidence(&bulk.kernel, p))
+            .collect::<Result<Vec<_>>>()?;
+        output["incidence"] = serde_json::json!(samples);
+    }
+    println!("{output}");
     Ok(())
 }

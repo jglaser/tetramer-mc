@@ -187,6 +187,48 @@ preselected crystal contacts gain affinity. Increasing retention would
 require favorable alignment with the crystal, kinetic effects, or other
 collective consequences of the changed interaction landscape.
 
+\subsection{Where a repeat preference can emerge in the quenched problem}
+An explicit repeat interaction would compare two contacts in the
+energy of a single configuration, for example
+$-\lambda\sum_{e<f}K(e,f)$ with $K$ large for repeated transforms.
+This rewards local reuse even before any ensemble average; it need not
+reward long-range periodicity. The cycle simulations include no such
+term. P1 order is a property of one reference library, not a force.
+
+There is nevertheless a precise contact--contact contribution to the
+\emph{response of the quenched free energy}. Hold the universal
+chemistry and the library $D$ fixed. Write $w=\sqrt{t}\,z$ for the
+additional standard Gaussian atom field, $M(X)$ for the contact count,
+$F(X)=\sum_e h(e)$, and $c(w)=\log\E_S\exp(w^\top h)$ using the
+universal-weighted dilute calibration bank. The incremental log weight is
+$w^\top F-Mc(w)$. Define $\mu_w=\nabla c(w)$ and $V_w=\nabla^2c(w)$,
+the mean and covariance of $h$ on the tilted dilute bank. With
+$Q_D(t)=\E_z\log Z_D(\sqrt t\,z)$, Gaussian integration by parts gives
+\[
+ 2Q_D'(t)=\E_z\left[
+ \operatorname{tr}\operatorname{Cov}_{D,w}(F-M\mu_w)
+ -\langle M\rangle_{D,w}\operatorname{tr} V_w\right].
+\]
+Indeed, $2Q_D'=\E_z\Delta_w\log Z_D$; differentiating the log sum
+twice gives the covariance of its score plus the mean curvature of
+its log weights. This holds for a fixed finite bank with bounded
+features, or under suitable differentiation and integrability bounds.
+It does not differentiate the process used to discover the bank.
+
+For potential edges set $u_e=1_{\{e\text{ present}\}}(h(e)-\mu_w)$,
+with zero contribution for absent edges. The first trace is
+\[
+ \sum_{e,f}\left(\langle u_e\cdot u_f\rangle_{D,w}
+       -\langle u_e\rangle_{D,w}\cdot\langle u_f\rangle_{D,w}\right).
+\]
+These are connected correlations, not a bonus per repeated edge.
+For instance a perfectly fixed motif contributes no fluctuations by
+itself. Coherent changes of several interfaces \emph{between} accessible
+packings can give a large response. A relative crystal preference
+requires a larger integrated response than in the aggregate library,
+including the calibration subtraction. The cycle test measures a finite
+difference of library scores with two fields, not these individual terms.
+
 \section{Selection of favorable contacts versus selection of a lattice}
 For a fixed realization, condition the uniform relative-pose measure
 $\nu$ on sterically admissible contacts. Write $u$ for the full
@@ -687,13 +729,232 @@ registered component of 28.5 out of 32. None of the 36 releases
 shows two-contact recruitment. This post hoc example reproduces
 finite-time survival, not a requirement for atom disorder.
 
+\section{Does closing a loop favor repeated chemistry?}
+There is an important distinction between observed and preferred
+transforms. For poses $a,b,c,d\in SE(3)$,
+\[
+ (a^{-1}b)(b^{-1}c)(c^{-1}d)(d^{-1}a)=1
+\]
+even in an amorphous aggregate. Measuring this product on realized
+poses cannot diagnose frustration. Instead, prescribe two preferred
+interfaces $g,h$ independently and require opposite sides to reuse
+them. The plaquette closes precisely when
+\[
+ ghg^{-1}h^{-1}=1 \quad\Longleftrightarrow\quad gh=hg .
+\]
+Translations commute by construction in our P1 bank. This is not a
+necessary condition for all crystal space groups. If independent
+interface classes are favorable with probability $p$, a prescribed
+compatible plaquette needs two favorable draws ($p^2$) rather than
+four ($p^4$). This counting argument omits correlations, the cost of
+finding compatible classes and the multiplicity of alternatives. It
+is not a free-energy prediction for the atom field.
+
+For connected eight-body references with $E$ contacts let $b=E-7$
+be the cycle rank. Write $L_{D,b}^h$ for the log of the summed basin
+masses of family $D$ under field $h$ and define
+\[
+ \delta_D(b)=\frac{1}{2N}\sum_{h=h_1,h_2}
+ (L_{D,b}^h-L_{D,b}^U),\qquad
+ \Delta G_b=\delta_C(b)-\delta_A(b),\qquad
+ I_b=\Delta G_b-\Delta G_0 .
+\]
+Compare repeated P1 cuts with nonrepeating solution cuts at each
+rank. Use the same P1 candidates across ranks and equal numbers of
+trees or cyclic aggregates discovered under each of $U,h_1,h_2$.
+Match library sizes within protein across ranks and families. Rank
+labels the reference, not a constraint on thermal displacements.
+
+On nine proteins with both trees and one-cycle cuts, the field shifts
+in natural log units per molecule are
+\[
+\begin{array}{c|rrr}
+ b &\delta_C &\delta_A &\Delta G_b\\\hline
+ 0 &-0.006 &0.147 &-0.153\\
+ 1 & 0.039 &0.000 & 0.039
+\end{array}
+\]
+Thus $I_1=0.191$ (paired protein bootstrap interval $[0.078,0.321]$).
+Most of the change is the loss of the aggregate field advantage,
+not a large gain for the crystal. The one-cycle $\Delta G_1$ itself
+has interval $[-0.118,0.192]$. Reducing every library to three cuts
+gives $I_1=0.103$ with interval $[-0.101,0.284]$.
+
+As a tighter control, exchange one vertex of a cycle for a leaf,
+preserving seven molecules in the same snapshot. The P1 tree and
+plaquette cuts likewise share seven sites. On eight proteins with
+balanced alternatives, $I_1=0.143$ ($[0.002,0.313]$); only four
+individual contrasts are positive. These are correlated sensitivity
+checks, not independent replications. Of 96 original one-cycle
+aggregates, 57 have triangles and only 26 have squares. Neither
+loop shape nor local coordination is matched by cycle rank alone.
+
+Four proteins support ranks zero through two. For these, $I_1=0.022$
+and $I_2=-0.111$ with a 95\% interval of $[-0.372,0.338]$ for $I_2$.
+No balanced rank-five comparison was available. Hence the first-loop contrast is
+suggestive, but the predicted monotone increase is not established.
+At fixed $N$ each extra cycle also adds a contact. This comparison
+cannot isolate commutation from geometry or establish bulk stability.
+
+\subsection{Replication and uncertainty}
+We repeated discovery with two new Monte Carlo seeds (72 solution
+trajectories), using disjoint blocks of 12 candidate P1 packings from
+the same geometric bank. The proteins and two atom fields per protein
+are unchanged. For each contrast, first average available fresh
+estimates within protein. The independent units for the error bars
+are the $n$ supported proteins, not 72 trajectories, 6552 new SMC
+blocks or the number of fragments. For protein means $x_p$ we report
+pointwise intervals $\bar x\pm t_{0.975,n-1}s_x/\sqrt n$. These
+small-sample intervals assume approximately normal protein means and
+are conditional on finding balanced libraries. They are distinct from
+the percentile bootstrap intervals above.
+
+\begin{center}
+\small
+\setlength{\unitlength}{1pt}
+\begin{picture}(400,125)
+\put(260,21){\line(0,1){101}}
+\put(140,21){\line(1,0){240}}
+\multiput(140,18)(60,0){5}{\line(0,1){6}}
+\put(140,8){\makebox(0,0){$-0.4$}}
+\put(200,8){\makebox(0,0){$-0.2$}}
+\put(260,8){\makebox(0,0){$0$}}
+\put(320,8){\makebox(0,0){$0.2$}}
+\put(380,8){\makebox(0,0){$0.4$}}
+\thicklines
+\put(0,113){\makebox(0,0)[l]{Original $I_1$ ($n=9$)}}
+\put(272,113){\line(1,0){91}}\put(317,113){\circle*{5}}
+\put(0,93){\makebox(0,0)[l]{Fresh $I_1$ ($n=10$)}}
+\put(199,93){\line(1,0){132}}\put(265,93){\circle*{5}}
+\put(0,73){\makebox(0,0)[l]{Fresh shared core ($n=8$)}}
+\put(218,73){\line(1,0){82}}\put(259,73){\circle*{5}}
+\put(0,53){\makebox(0,0)[l]{Fresh $I_2$ ($n=5$)}}
+\put(214,53){\line(1,0){108}}\put(268,53){\circle*{5}}
+\put(0,33){\makebox(0,0)[l]{Fresh $I_2-I_1$ ($n=5$)}}
+\put(184,33){\line(1,0){97}}\put(232,33){\circle*{5}}
+\end{picture}
+
+Change in relative log mass per molecule, with 95\% intervals.
+\end{center}
+
+The first-loop estimate falls from $0.191$ to $0.017$
+($[-0.202,0.236]$); the fresh bootstrap interval is $[-0.159,0.203]$.
+On the seven proteins common to all three banks it falls from $0.129$
+to $-0.008$. The fresh shared-core estimate is $-0.003$
+($[-0.140,0.133]$). Among eight proteins with both fresh estimates,
+the root mean square difference in $I_1$ between banks is $0.350$.
+This includes changes in aggregate discovery and P1 choices.
+The fresh two-loop estimate is $0.027$ ($[-0.153,0.207]$).
+Subtracting the one-loop result on \emph{those same five proteins and
+prefixes} gives $-0.092$ ($[-0.254,0.070]$). The first-loop result
+did not replicate. We cannot infer a positive cycle preference or
+exclude effects on the scale of the original estimate.
+
+\section{Measuring the connected response}
+We replay the matched tree and one-loop libraries of the two fresh
+banks, now retaining atom indices for every contact of every final
+SMC particle. Reconstruct $u_e$ using the original dilute fit poses.
+Pool the two blocks of a basin in proportion to their estimated
+partition masses, then weight basins by their pooled masses. No repeat
+energy is added. All quantities below include the factor $1/(2N)$.
+
+For a fixed field write $S=\sum_e u_e$, let $B$ be the basin and
+$p_b$ its probability. Before subtracting the calibration curvature,
+the trace variance of $S$ separates as
+\[
+ \sum_b p_b\operatorname{tr}\operatorname{Cov}(S\mid B=b)
+ +\sum_b p_b\|\langle S\rangle_b-\langle S\rangle\|^2.
+\]
+The first term measures motion inside a packing; the second measures
+differences between packings. Neither requires a site correspondence
+between two different packings.
+
+To separate two-, three- and four-molecule contributions, expand the
+trace as a sum over ordered pairs of edges. In the joint moment, sort
+each pair by the number of shared endpoints. For the product of means,
+use two independent configurations. Align sites when the basin is
+the same, but average over all relative label permutations when the
+basins differ. For any edge the fractions of the 28 possible second
+edges that are identical, adjacent and disjoint are respectively
+$1/28,12/28,15/28$. These are the exact weights for the latter average.
+As a sensitivity check, also randomize labels for independent draws
+within the same basin. Only the total is independent of the convention.
+
+Split disjoint terms further by whether the two \emph{reference}
+relative transforms agree in either direction within 2~\AA{} and
+$10^\circ$. Apply the same mask to both joint and product moments,
+including cross-basin comparisons. A missing instantaneous edge has
+zero score. The mask distinguishes motifs, not whether a particular
+thermal displacement satisfies a hard registration criterion.
+The P1 bank already contains repeats, so a large repeated contribution
+alone does not show that order arises spontaneously. A stricter test
+is its change relative to the repeated tree control.
+
+\subsection{Response is mostly between packings}
+For each of ten proteins we average available fresh banks, then take
+the crystal minus aggregate contrast. At zero additional field this
+is a local derivative per molecule with respect to variance $t$ for
+the fixed libraries. The table uses aligned sites and pointwise 95\%
+Student intervals across proteins. The repeated row is part of the
+disjoint row, not another term to add.
+\[
+\begin{array}{l|r|r|r}
+ &\text{tree}&\text{one loop}&\text{one loop minus tree}\\\hline
+ \text{same edge}&-0.037&-0.032&0.005\\
+ \text{shared vertex}&0.071&0.116&0.046\\
+ \text{disjoint}&0.106&0.154&0.047\\
+ \quad\text{of which repeated}&0.125&0.174&0.049\\
+ \text{dilute calibration}&-0.009&-0.009&0.000\\\hline
+ \text{net}&0.131&0.229&0.098\\
+ \text{95\% interval}&[0.029,0.234]&[0.099,0.359]&[-0.036,0.231]
+\end{array}
+\]
+The one-loop repeated contribution is positive in ten of ten proteins
+($[0.125,0.224]$). But its increment over trees, $0.049$
+($[0.011,0.087]$), becomes $0.038$ ($[-0.035,0.112]$) with fully
+randomized labels. The net contrast does not change. In particular,
+the decomposition does not identify a unique four-body force.
+
+For the one-loop libraries, the trace variance difference before
+calibration is $0.238$. Of this, $0.219$ ($[0.102,0.336]$) comes from
+variation of the mean score \emph{between} basins. Inside basins the
+repeated disjoint contrast alone is $-0.0003$ ($[-0.0026,0.0020]$).
+The response thus reflects the opportunity to reselect packings,
+not appreciable correlated vibrations of two repeated bonds. At the
+two discovery fields the mean local net contrast is $0.145$; these
+fields are not independent of the aggregate bank and do not give an
+unbiased estimate of the Gaussian average at $t=1$.
+
+\subsection{Check with independent chemical perturbations}
+Draw 128 fresh Gaussian directions and their negatives per protein.
+For each direction $z$ the weight ratio of a universal particle is
+\[
+ R_z=\exp(\sigma z^\top F-Mc(\sigma z)).
+\]
+\begin{sloppypar}
+Average the \emph{log} mass changes over directions. At $\sigma=0.25$
+the predicted one-loop gain is $0.229(0.25)^2=0.0143$. We measure
+$0.0144$ with interval $[0.0067,0.0220]$. Trees gain $0.0090$, leaving
+an increment of $0.0054$ with interval $[-0.0025,0.0132]$.
+At $\sigma=0.5$ the one-loop gain is $0.0533$. The increment is
+$0.0188$ with interval $[-0.0054,0.0430]$. At unit amplitude some importance weights
+concentrate severely; we do not use that estimate as evidence.
+\end{sloppypar}
+
+This checks the local derivative on the same particles, not the
+completeness of the libraries. In particular, the disordered competitors
+have not adapted to these new directions. A susceptibility of a
+fixed library need not persist when new competitors can be discovered.
+
 \section{Formal scope}
 \raggedright
-The file \texttt{ReversibleSampling/Quenched.lean} contains twenty-seven
+The file \texttt{ReversibleSampling/Quenched.lean} contains thirty
 results. The theorems \texttt{normalized},
 \texttt{annealed\_tilt}, \texttt{joint\_balance} and
 \texttt{total\_variance} prove the finite-sum identities above.
-\texttt{variance} proves the feature expansion;
+\texttt{variance} proves the feature expansion and
+\texttt{connected\_response} expands a finite trace covariance
+into edge pairs (not the Gaussian differentiation step);
 \texttt{gaussian\_bonus} and \texttt{repeat\_excess} use the real
 Gaussian moment generating function. Theorems \texttt{field\_norm},
 \texttt{match\_mass} and \texttt{mean\_shift} establish the unit norm,
@@ -717,6 +978,8 @@ the conditional and joint generating functions for exact basin equality.
 \texttt{redistribution} proves the fixed-occupancy split in log
 variables and \texttt{redistribution\_nonneg} proves nonnegativity
 of the finite relative entropy for positive equal-mass weights.
+Theorems \texttt{observed\_loop} and \texttt{repeated\_plaquette}
+prove the two group identities above.
 These proofs do not certify the weak-disorder expansion, the
 statistical assumptions, numerical optimizer, equilibration or Rust code.
 \end{document}

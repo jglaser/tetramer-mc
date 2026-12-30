@@ -59,7 +59,8 @@ record = {
     "source_sha256": {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files},
     "scope": "Finite quenched predictive normalization, conditional balance, covariance "
              "and Gaussian repeat bonus, normalized atom field, contact-mass matching, "
-             "Boltzmann tail enrichment, episode decomposition, packing selection and cell basin identities; "
+             "Boltzmann tail enrichment, episode decomposition, packing selection, cell basin identities, "
+             "observed loop closure and repeated plaquette compatibility; "
              "general measurable-state accept/reject balance; finite-density MH and "
              "measure-preserving deterministic-involution specializations; conditional "
              "auxiliary marginal and hybrid invariance; marked Poisson memory refresh, "

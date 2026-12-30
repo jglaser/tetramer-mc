@@ -20,6 +20,9 @@ import collective_selection as collective  # noqa: E402
 import basin_competition as competition  # noqa: E402
 import replica_entropy as replica  # noqa: E402
 import reselection  # noqa: E402
+import cycle_selection as cycles  # noqa: E402
+import cycle_replication as replication  # noqa: E402
+import contact_response as response  # noqa: E402
 from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
 from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
@@ -46,6 +49,105 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_calibrated_trace_matches_finite_difference_of_log_partition(self):
+        # Two disjoint edges fluctuate together; the middle edge shares one site with each.
+        particles = [[], [(0, 1, [0, 0, 1, 0]), (2, 3, [0, 0, 1, 0]), (1, 2, [1, 1])]]
+        mu = np.array([0.5, 0.5])
+        block = [(0.0, *response.moments(particles, mu))]
+        mask = np.ones((response.L, response.L), dtype=bool)
+        stats = response.response(*response.pool_moments([block]), mask, mu)
+
+        def log_z(w):
+            energy = (
+                2 * np.dot(w, [3, 1]) / np.sqrt(10)
+                + w[1]
+                - 3 * np.log(np.exp(w).mean())
+            )
+            return np.logaddexp(0.0, energy)
+
+        eps = 1e-3
+        trace = (
+            sum(log_z(d) + log_z(-d) - 2 * log_z(np.zeros(2)) for d in eps * np.eye(2))
+            / eps**2
+        )
+        self.assertAlmostEqual(stats["net"], trace / (2 * replica.N), places=7)
+        self.assertAlmostEqual(stats["within_repeat"], stats["within_disjoint"])
+        self.assertGreater(stats["within_repeat"], 0)
+        self.assertAlmostEqual(stats["other"], 0)
+        z = np.array([[1.0, -1.0], [0.0, 0.0]])
+        c = np.log(np.exp(z).mean(0))
+        change = response.reweight([dict(log_z=0.0, incidence=particles)], z, {1.0: c})
+        expected = (np.mean([log_z(w) for w in z.T]) - np.log(2)) / replica.N
+        self.assertAlmostEqual(change[1.0]["change"], expected)
+
+    def test_response_pools_blocks_before_measuring_between_basin_fluctuations(self):
+        mu = np.zeros(2)
+        empty = (0.0, *response.moments([[]], mu))
+        occupied = (np.log(3), *response.moments([[(0, 1, [1, 1])]], mu))
+        pooled = response.pool_moments([[empty], [occupied]])
+        stats = response.response(*pooled, np.eye(response.L, dtype=bool), mu)
+        self.assertAlmostEqual(stats["between"], 0)
+        self.assertAlmostEqual(stats["within_same"], 0.75 * 0.25 / (2 * replica.N))
+
+    def test_aligned_response_removes_permutation_noise_for_rigid_repeats(self):
+        mu = np.zeros(1)
+        frozen = [[(0, 1, [0, 0]), (2, 3, [0, 0])]]
+        block = [(0.0, *response.moments(frozen, mu))]
+        mask = np.ones((response.L, response.L), dtype=bool)
+        stats = response.response(*response.pool_moments([block]), mask, mu)
+        self.assertAlmostEqual(stats["variance"], 0)
+        self.assertAlmostEqual(stats["aligned_repeat"], 0)
+        self.assertAlmostEqual(stats["within_repeat"], 0)
+
+    def test_cycle_replicates_do_not_overweight_frequently_sampled_proteins(self):
+        summary = replication.combine([{"a": 2, "b": -1}, {"a": 4}])
+        self.assertEqual(summary["n"], 2)
+        self.assertEqual(summary["mean"], 1)
+        self.assertEqual(summary["se"], 2)
+        self.assertNotIn("ci95", replication.combine([{"a": 2}, {"a": 4}]))
+
+    def test_second_cycle_increment_uses_same_proteins_for_both_ranks(self):
+        data = {
+            "8": dict(
+                ids=["a"],
+                interaction=dict(by_protein=[[5]]),
+                gain=dict(by_protein=[[0, 5]]),
+            ),
+            "9": dict(
+                ids=["a"],
+                interaction=dict(by_protein=[[2, 3]]),
+                gain=dict(by_protein=[[0, 2, 3]]),
+            ),
+        }
+        self.assertEqual(replication.endpoints(data)["second_increment"], {"a": 1})
+
+    def test_induced_cycles_include_chords_and_exclude_disconnected_cuts(self):
+        edges = [(i, i + 1) for i in range(8)] + [(0, 3), (4, 7)]
+        cuts = list(cycles.connected_sets(edges, np.random.default_rng(14)))
+        # Removing 3 or 4 disconnects the squares; removing 7 strands vertex 8.
+        expected = [
+            (len(edges) - sum(v in e for e in edges), sorted(set(range(9)) - {v}))
+            for v in (0, 1, 2, 5, 6, 8)
+        ]
+        self.assertCountEqual(cuts, expected)
+        self.assertEqual(cycles.loop_length(edges[:7] + [(0, 3)]), 4)
+
+    def test_sibling_tree_must_break_the_cycle_and_stay_connected(self):
+        poses = [pose(np.array([10 * i**2, 0, 0]), np.eye(3)) for i in range(9)]
+        edges = [(i, i + 1) for i in range(7)] + [(4, 7)]
+        self.assertIsNone(cycles.paired_tree(range(8), poses, edges))
+        ids, _ = cycles.paired_tree(range(8), poses, edges + [(0, 8)])
+        self.assertEqual(ids, [0, 1, 2, 3, 4, 6, 7, 8])
+
+    def test_cycle_interaction_subtracts_generic_contact_and_tree_gains(self):
+        z = np.zeros((1, 2, 2, 3, 3))
+        z[:, 1, :, 1:] += 8
+        z[:, :, 1, 1:] += 4
+        z[:, 1, 1, 2] += 2
+        result = cycles.contrast(z)
+        np.testing.assert_allclose(result["gain"]["mean"], [0.5, 0.625])
+        np.testing.assert_allclose(result["interaction"]["mean"], [0.125])
+
     def test_field_adapted_aggregate_discovery_reduces_crystal_advantage(self):
         z = np.zeros((1, 2, 3, reselection.SIZE))
         for field in (1, 2):

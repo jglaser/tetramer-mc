@@ -34,6 +34,9 @@ enum Probe {
         seed: u64,
         particles: usize,
         steps: usize,
+        /// Emit monomer atom indices for every contact of each final particle.
+        #[arg(long)]
+        incidence: bool,
     },
     /// Fixed-cell periodic local-move stability control.
     Periodic {
@@ -75,8 +78,9 @@ fn main() -> Result<()> {
             seed,
             particles,
             steps,
-        } => tetramer_mc::morph_mc::periodic_crystal::basin::run(
-            &dir, &reference, seed, particles, steps,
+            incidence,
+        } => tetramer_mc::morph_mc::periodic_crystal::basin::run_with_incidence(
+            &dir, &reference, seed, particles, steps, incidence,
         ),
         Probe::Periodic {
             dir,

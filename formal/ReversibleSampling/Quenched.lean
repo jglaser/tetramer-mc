@@ -54,6 +54,17 @@ theorem variance (f : E → D → ℝ) :
   rw [Finset.sum_comm]
   exact Finset.sum_congr rfl fun _ _ => Finset.sum_comm
 
+-- Sum the thermal fluctuations of centered edge scores, not raw repeats.
+theorem connected_response (p : X → ℝ) (u : X → E → D → ℝ) :
+    (∑ x, p x * ∑ d, (∑ e, u x e d)^2) -
+      (∑ d, (∑ e, ∑ x, p x * u x e d)^2) =
+    ∑ e, ∑ f, ((∑ x, p x * ∑ d, u x e d * u x f d) -
+      ∑ d, (∑ x, p x * u x e d) * (∑ x, p x * u x f d)) := by
+  simp_rw [variance, Finset.sum_sub_distrib, Finset.mul_sum]
+  congr 1
+  rw [Finset.sum_comm]
+  exact Finset.sum_congr rfl fun _ _ => Finset.sum_comm
+
 theorem gaussian_bonus (v : ℝ≥0) (n : ℕ) :
     Real.log (mgf id (gaussianReal 0 v) (n : ℝ)) = (v : ℝ) * (n : ℝ)^2 / 2 := by
   rw [mgf_id_gaussianReal, Real.log_exp, zero_mul, zero_add]
@@ -248,5 +259,15 @@ theorem redistribution_nonneg (p q : X → ℝ) (hp : ∀ i, 0 < p i) (hq : ∀ 
     (fun i => (hp i).le) h
   simp_rw [← neg_sub (Real.log (q _)) (Real.log (p _)), mul_neg, Finset.sum_neg_distrib]
   exact neg_nonneg.mpr bound
+
+-- Relative transforms computed from actual poses always close, even in a glass.
+theorem observed_loop {G : Type*} [Group G] (a b c d : G) :
+    (a⁻¹ * b) * (b⁻¹ * c) * (c⁻¹ * d) * (d⁻¹ * a) = 1 := by
+  simp [mul_assoc]
+
+-- Requiring identical transforms on opposite sides is an additional constraint.
+theorem repeated_plaquette {G : Type*} [Group G] (g h : G) :
+    g * h * g⁻¹ * h⁻¹ = 1 ↔ g * h = h * g := by
+  rw [mul_inv_eq_one, mul_inv_eq_iff_eq_mul]
 
 end ReversibleSampling.Quenched

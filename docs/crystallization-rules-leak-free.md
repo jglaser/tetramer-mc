@@ -2121,3 +2121,136 @@ retained seed component averaged 31.1/32, so this demonstrates short-time
 stabilization and some recruitment, **not** sustained net growth. Test
 non-native periodic seeds, reversibility and concentration dependence before
 using the term as a crystallization predictor.
+
+### Local repeat proposals without a repeat energy
+
+`morph-mc run --dock-repeat-fraction f` replaces a constant fraction of
+single-body docking steps with a separate MH kernel. It requires
+`--dock-library` or `--memory-only`, positive `--dock-probability` and
+zero/absent `endpoint_repeat`. The default is zero. The old repeat energy
+is retained for reproducing the previous ablation, not used here.
+
+Remove the selected body from the contact graph. For each directed path
+A-B-C of distinct spectators at `--dock-library-gap`, put two world-frame
+centers at C times A^-1 B and C times B^-1 A. Choose uniformly over this
+multiset (no energy weighting or memory slots in this branch). Draw the
+usual translation and rotation noise, mixed with the vessel uniform at
+`--dock-uniform-weight`; use pure uniform if there are no centers. Sum all
+centers including duplicates in both proposal densities. Do not resample
+hard-invalid draws. The spectator paths are fixed in both directions, so
+the same frozen-context MH gate applies, including the change in Poisson
+mark weight when memory is active. Choosing the kernel independently of
+state makes this a mixture of reversible steps, not a single proposal
+whose density must also include the regular dock branch.
+
+Matched seedless pilot (`/vast/xvg/crystal-inductive/mc/repeat-proposal-2`,
+also replaying `repeat-proposal-1` with identical saved trajectories):
+12 proteins from the release pilot, one start each, random placement
+with only a 1.5 A surface gap, no crystal poses. Example from the worktree:
+
+```sh
+D=/vast/xvg/crystal-inductive/mc/repeat-seedless-2/baseline/4ABL
+target/release/morph-mc run --shape "$D/shape.json" --seed-config "$D/seed.json" \
+  --seed-count 0 --free-bodies 256 --concentration-um 2800 --no-solvation \
+  --chemistry-model "$D/endpoint.json" --sweeps 100 --sample-every 10 --seed 1 \
+  --dock-probability 0.25 --dock-repeat-fraction 0.5 --dock-uniform-weight 0.5 \
+  --dock-sigma-translation 0.25 --dock-sigma-rotation-degrees 2.5 \
+  --dock-library-gap 2.8 --dock-library-beta 0.15 --memory-only \
+  --surface-prior-samples 64 --surface-prior-beta 0.3 --memory-lambda-N 32 \
+  --memory-lambda-floor 1 --memory-lambda-prior 16 --memory-death 0.01 \
+  --memory-sigma-translation 0.25 --memory-sigma-rotation-degrees 2.5 \
+  --memory-floor-sigma 30 --memory-refresh-per-sweep 2 --out repeat-4ABL
+```
+
+Of 18,673 nonuniform repeat draws, 3,532 passed the wall and hard cores
+and none were accepted. Over valid copies the mean log reverse/forward
+proposal ratio was -24.75 and the mean log joint target ratio was -1.43.
+The sum of acceptance probabilities was 0.0000315. No saved frame had a
+repeated interface (2 A, 10 degrees) or a reference-matched edge (4 A,
+25 degrees). This narrow global relocation is ineffective for discovering
+repeats from solution. It does not measure the nucleation rate or show
+whether a nucleus, once formed, would grow.
+
+### Repeat-directed rearrangements inside an aggregate
+
+Add `--dock-repeat-local` to the preceding command and choose a fresh
+output directory. Only the repeat fraction changes kernel. Select uniformly
+among directed simple contact paths A-B-C-D with D mobile, then choose AB
+or BA with equal probability. If there is no path, stay put. Move D by a
+Gaussian translation and left Cayley rotation with mean toward the selected
+copy on C, capped at one joint standard deviation. Reject loss of C-D;
+other contacts may change. There is no uniform branch in this kernel.
+
+Pair each proposal with the same path and direction in reverse. For
+standardized step `s`, drift `m` and eligible path count `N`, the log
+proposal correction is
+`log(N_old/N_new) + (|s-m_old|^2 - |-s-m_new|^2)/2`.
+The Cayley Jacobian is even. `RepeatDock.path_balance` proves the resulting
+per-label accepted-flow identity given these densities, with `path_log`
+extracted from Lean. Rust supplies the graph counts and Gaussian residuals.
+
+The matched 12-protein, 100-sweep pilot at
+`/vast/xvg/crystal-inductive/mc/repeat-local-1/summary.json` selected this
+kernel 38,734 times, found paths 32,443 times and had 21,113 valid draws
+with reverse support. It accepted 3,747 (17.7% of valid draws; 11.5% of
+path draws). The mean log proposal correction was -1.89, versus -24.75
+for global copying. These are small rearrangements, not complete copies.
+No saved frame showed a repeated interface or a reference-matched edge.
+The largest connected aggregate (15 molecules, 4OPC) was not evidence of
+crystal order. One short trajectory per protein cannot resolve a rate.
+
+### Longer seedless runs and mobile fragment releases
+
+```sh
+root=/vast/xvg/crystal-inductive
+python tools/inductive/nucleus_screen.py "$root" target/release \
+    "$root/mc/nucleus-screen-1" --analyze-only
+```
+
+For new simulations omit `--analyze-only` and use a fresh output directory.
+The same 12 B1 proteins use hard shape without solvation, 256 mobile bodies
+total, 2,800 uM and aggregate-local repeats on half the dock steps. The
+1,000-sweep seedless runs reproduce the pilot prefixes exactly. Across 1,200
+post-initial snapshots (every 10 sweeps), no contact matched a reference
+transform (4 A, 25 degrees). The largest aggregate reached 44 (5DLY).
+The sole repeated pose (2 A, 10 degrees; 4MPA, sweep 450) matched edges
+58-100 and 207-13 in **different** connected components.
+
+Each release starts with a connected native fragment among the 256 bodies,
+without pins. Measure the largest reference-matched component containing
+any original member after 100 sweeps. Retention is the mean fraction of
+original edges still contacting at their own reference transform.
+
+| Start | Mean final | Smaller / same / larger (36 runs) | Reduced to singles | Edge retention |
+|---:|---:|---:|---:|---:|
+| 2 | 1.42 | 21 / 15 / 0 | 21 | 41.7% |
+| 4 | 2.81 | 26 / 10 / 0 | 5 | 58.5% |
+| 8 | 5.28 | 33 / 3 / 0 | 1 | 49.9% |
+| 16 | 6.86 | 35 / 1 / 0 | 0 | 26.9% |
+| 32 | 11.33 | 36 / 0 / 0 | 0 | 23.0% |
+
+Final component sizes by replica (1/2/3):
+
+| Protein | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|
+| 6IZY | 2/2/2 | 4/4/3 | 7/7/7 | 11/14/16 | 30/31/27 |
+| 4OPC | 1/2/2 | 4/3/4 | 7/7/8 | 8/13/7 | 21/22/13 |
+| 4QHW | 1/1/1 | 3/1/3 | 6/7/7 | 11/8/9 | 18/19/13 |
+| 4NZC | 1/1/2 | 1/1/1 | 5/2/5 | 8/5/6 | 14/7/14 |
+| 8RSQ | 1/1/1 | 2/3/3 | 7/6/3 | 9/9/7 | 19/7/11 |
+| 8P7F | 1/2/2 | 4/4/2 | 8/4/8 | 6/8/5 | 8/8/8 |
+| 5DLY | 1/2/2 | 4/3/4 | 4/5/7 | 4/5/8 | 9/10/10 |
+| 3P2W | 1/1/1 | 2/1/3 | 4/4/4 | 5/5/3 | 5/5/4 |
+| 4ABL | 2/2/2 | 3/2/3 | 6/4/6 | 5/6/7 | 6/10/6 |
+| 5IIZ | 2/2/1 | 2/4/3 | 4/5/3 | 7/5/2 | 5/6/9 |
+| 2RCQ | 1/1/1 | 2/2/4 | 2/1/4 | 2/4/3 | 3/5/4 |
+| 4MPA | 1/1/1 | 3/3/3 | 4/6/6 | 4/6/6 | 7/6/8 |
+
+Only four releases ever had a solution body in a registered component
+with an original member: 8RSQ (16, replica 1), 4ABL (32, replica 1)
+and 2RCQ (32, replicas 2 and 3). Only 8RSQ had one at sweep 100.
+No saved component containing an original member exceeded its starting
+size. There is no observed growth crossover through 32, not a bound on
+the critical size or a nucleation rate. Registration loss can reflect
+distortion rather than physical separation. The finite runs do not
+separate slow attachment from unfavorable equilibrium free energy.

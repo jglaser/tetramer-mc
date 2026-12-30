@@ -7,6 +7,20 @@ mod physics;
 use physics::*;
 
 #[test]
+fn repeated_interface_uses_both_translations_and_best_direction() {
+    let sigma = 15_f64.to_radians();
+    let theta = 0.3_f64;
+    let kernel = |u, v| repeat_kernel(u, v, (theta / 2.).cos(), sigma * sigma);
+    let expected = (-0.5 * (10. / 16. + 2. * (1. - theta.cos()) / sigma.powi(2))).exp();
+    for (u, v) in [(4., 16.), (16., 4.)] {
+        let a = kernel(u, v);
+        let b = kernel(20., 20.);
+        assert!((repeat_energy(1.5, repeat_score(a, b)) + 1.5 * expected).abs() < 1e-14);
+        assert_eq!(repeat_score(a, b), repeat_score(b, a));
+    }
+}
+
+#[test]
 fn mayer_contacts_add_before_conversion_to_energy() {
     assert_eq!(interface_weight(0., 0.), 1.);
     assert_eq!(interface_weight(0.5, 2.), 0.5);

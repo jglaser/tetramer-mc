@@ -3,6 +3,16 @@ The host supplies geometry, Gaussian variates and the special-function constants
 
 namespace ReversibleSampling.PhysicsCore
 
+@[inline] def repeatKernel {α : Type} [Add α] [Sub α] [Mul α] [Div α] [Neg α]
+    (exp : α → α) (one half four variance angular u2 v2 cosine : α) : α :=
+  exp (-half * ((u2 + v2) * half / variance + four * (one - cosine * cosine) / angular))
+
+@[inline] def repeatScore {α : Type} [LE α] [DecidableLE α] (a b : α) : α :=
+  if a ≤ b then b else a
+
+@[inline] def repeatEnergy {α : Type} [Neg α] [Mul α] (weight score : α) : α :=
+  -weight * score
+
 @[inline] def mayerEnergy {α : Type} [Add α] [Neg α] (log : α → α) (one f : α) : α :=
   -log (one + f)
 
@@ -148,6 +158,13 @@ def inSupport (t2 limit : Float) : Bool := PhysicsCore.inSupport t2 limit
 
 def mixtureBranch (u floor prior : Float) : UInt8 :=
   PhysicsCore.mixtureBranch u floor prior
+
+def repeatKernel (u2 v2 cosine angular : Float) : Float :=
+  PhysicsCore.repeatKernel Float.exp one half (4 : UInt64).toFloat (16 : UInt64).toFloat
+    angular u2 v2 cosine
+
+def repeatScore (a b : Float) : Float := PhysicsCore.repeatScore a b
+def repeatEnergy (weight score : Float) : Float := PhysicsCore.repeatEnergy weight score
 
 end F64
 end ReversibleSampling.PhysicsCore

@@ -567,6 +567,52 @@ geometry, proposal-density evaluation, cache maintenance or Rust control flow.
 The numerical oracle in `tests/memory_core.rs` compares accepted flows with
 independently calculated densities; it is not a floating-point proof.
 
+### Single-body repeat docking
+
+`ReversibleSampling/RepeatDock.lean` specializes the marked balance proof to
+`MorphMc::step_dock` with the four-body repeat residual. At fixed free-body
+index, spectator poses and Poisson marks, let `q` be the **whole** proposal
+mixture over anchors, slots and uniform draws, not the sampled component.
+The mark list stays fixed, but its log weight
+`M(x) = -Λ(x) + Σ_m log μ_x(m)` changes when contacts change. For valid poses
+the generated gate uses
+
+```
+r = -ΔE + ΔM + log q(old) - log q(new)
+α = min(1, exp(r))
+```
+
+`incident_delta` cancels every unchanged path outside the moved body's
+incident set (absent paths score zero). `dock_balance` combines that identity
+with the directed contact count and positive mark intensities. `gate_eq_mh`
+and `hard_gate_eq_mh` identify the log gate and hard rejection with frozen
+MH. `kernel_correct` proves the rejection-completed kernel Markov, reversible
+and invariant under `1_valid exp(-E + M)` for a measurable target and
+positive finite proposal density on the pose domain, with proposal mass at
+most one. Truncated draws stay put. Uniform choice of a free body is a
+constant mixture (`random_scan_correct`). A subsequent memory refresh
+preserves the joint law; ordered composition need not itself be reversible.
+
+The separate `--dock-repeat-local` kernel selects a directed four-body
+contact path with a mobile endpoint. `RepeatDock.path_balance` pairs the
+same path and copy direction across the move. It uses the generated
+`path_log` for each Gaussian residual and the eligible path count at
+that endpoint, not the frozen-mixture density. The proof assumes a common
+factor for the equal direction probabilities, widths and opposite Cayley
+Jacobians. The host rejects moves that destroy the selected path.
+
+LeanFran exports `repeat_kernel`, `repeat_score`, `repeat_energy` and
+`dock_log_ratio` alongside the existing `probability`. Rust supplies
+relative-pose geometry, path enumeration, deltas, mixture log densities
+and randomness. The proof assumes these inputs implement the stated laws;
+it does not verify those loops or IEEE arithmetic. To compare the sparse
+gate against full recomputation and a direct anchor sum on release starts:
+
+```sh
+cargo build --release --bin crystal-probe
+target/release/crystal-probe balance /vast/xvg/crystal-inductive/mc/repeat-site-2/replica-1 --replica 1
+```
+
 ### Finite memory as an auxiliary ensemble
 
 The sampler's memory (`MemorySettings`, `MorphMc::with_memory`) is a Poisson point process

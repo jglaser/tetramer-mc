@@ -155,6 +155,73 @@ pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_probability___closed__1
   CELL.with(|c| *c.get_or_init(|| v))
 }
 
+#[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, unused_unsafe, clippy::all)]
+pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_dockLogRatio(mut x_1: f64, mut x_2: f64, mut x_3: f64, mut x_4: f64, mut x_5: f64, mut x_6: f64, mut x_7: f64) -> f64 {
+let mut __frame = rt::PanicFrame::new();
+let mut x_8: f64 = 0.0f64;
+let mut x_9: f64 = 0.0f64;
+let mut x_10: f64 = 0.0f64;
+let mut x_11: f64 = 0.0f64;
+let mut x_12: f64 = 0.0f64;
+let mut x_13: f64 = 0.0f64;
+let mut x_14: f64 = 0.0f64;
+x_8 = rt::lean_float_add(x_1, x_2);
+rt::check_pending_panic();
+x_9 = rt::lean_float_add(x_8, x_3);
+rt::check_pending_panic();
+x_10 = rt::lean_float_add(x_9, x_4);
+rt::check_pending_panic();
+x_11 = rt::lean_float_sub(x_6, x_7);
+rt::check_pending_panic();
+x_12 = rt::lean_float_negate(x_10);
+rt::check_pending_panic();
+x_13 = rt::lean_float_add(x_12, x_5);
+rt::check_pending_panic();
+x_14 = rt::lean_float_add(x_13, x_11);
+rt::check_pending_panic();
+return x_14;
+}
+
+#[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, unused_unsafe, clippy::all)]
+pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_pathLog(mut x_1: f64, mut x_2: f64) -> f64 {
+let mut __frame = rt::PanicFrame::new();
+let mut x_3: f64 = 0.0f64;
+let mut x_4: f64 = 0.0f64;
+let mut x_5: f64 = 0.0f64;
+let mut x_6: f64 = 0.0f64;
+let mut x_7: f64 = 0.0f64;
+x_3 = l_ReversibleSampling_MemoryCore_F64_pathLog___closed__0();
+rt::check_pending_panic();
+x_4 = rt::lean_float_negate(x_1);
+rt::check_pending_panic();
+x_5 = rt::lean_float_div(x_4, x_3);
+rt::check_pending_panic();
+x_6 = rt::log(x_2);
+rt::check_pending_panic();
+x_7 = rt::lean_float_sub(x_5, x_6);
+rt::check_pending_panic();
+return x_7;
+}
+
+#[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, clippy::all)]
+unsafe fn l_ReversibleSampling_MemoryCore_F64_pathLog___closed__0_init() -> f64 {
+let mut __frame = rt::PanicFrame::new();
+let mut x_1: u64 = 0;
+let mut x_2: f64 = 0.0f64;
+x_1 = 2u64;
+x_2 = rt::lean_uint64_to_float(x_1);
+rt::check_pending_panic();
+return x_2;
+}
+#[allow(dead_code, non_snake_case, clippy::all)]
+pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_pathLog___closed__0() -> f64 {
+  thread_local! { static CELL: core::cell::OnceCell<f64> = const { core::cell::OnceCell::new() }; }
+  if let Some(v) = CELL.with(|c| c.get().copied()) { return v; }
+  let v = l_ReversibleSampling_MemoryCore_F64_pathLog___closed__0_init();
+  CELL.with(|c| *c.get_or_init(|| v))
+}
+
+
 
 #[doc = "Lean: `ReversibleSampling.MemoryCore.F64.total : Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
 #[::leanfran::exported("ReversibleSampling.MemoryCore.F64.total")]
@@ -235,6 +302,35 @@ pub fn probability(ratio: f64) -> f64 {
     }
 }
 
+#[doc = "Lean: `ReversibleSampling.MemoryCore.F64.dockLogRatio : Float → Float → Float → Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+#[::leanfran::exported("ReversibleSampling.MemoryCore.F64.dockLogRatio")]
+pub fn dock_log_ratio(solv: f64, well: f64, like: f64, chemistry: f64, memory: f64, log_old: f64, log_new: f64) -> f64 {
+    unsafe {
+        let mut __frame = rt::PanicFrame::new();
+        let __a0: f64 = solv;
+        let __a1: f64 = well;
+        let __a2: f64 = like;
+        let __a3: f64 = chemistry;
+        let __a4: f64 = memory;
+        let __a5: f64 = log_old;
+        let __a6: f64 = log_new;
+        let __r: f64 = l_ReversibleSampling_MemoryCore_F64_dockLogRatio(__a0, __a1, __a2, __a3, __a4, __a5, __a6);
+        __r
+    }
+}
+
+#[doc = "Lean: `ReversibleSampling.MemoryCore.F64.pathLog : Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+#[::leanfran::exported("ReversibleSampling.MemoryCore.F64.pathLog")]
+pub fn path_log(residual_sq: f64, paths: f64) -> f64 {
+    unsafe {
+        let mut __frame = rt::PanicFrame::new();
+        let __a0: f64 = residual_sq;
+        let __a1: f64 = paths;
+        let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pathLog(__a0, __a1);
+        __r
+    }
+}
+
 #[doc = "The public functions on handles: an argument is a Rust value or a handle (`&Lean<L>`, `Lean<L>`, `&Local<L>`, `Local<L>`), and the result is a `Lean<L>` that keeps the Lean value without converting it and can be shared between threads."]
 #[allow(unused_imports, clippy::all)]
 pub mod lean {
@@ -303,6 +399,31 @@ pub mod lean {
             let mut __frame = rt::PanicFrame::new();
             let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(ratio); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __r: f64 = l_ReversibleSampling_MemoryCore_F64_probability(__a0);
+            rt::Lean::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`dock_log_ratio` on handles. Lean: `ReversibleSampling.MemoryCore.F64.dockLogRatio : Float → Float → Float → Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+    pub fn dock_log_ratio(solv: impl rt::IntoLean<f64>, well: impl rt::IntoLean<f64>, like: impl rt::IntoLean<f64>, chemistry: impl rt::IntoLean<f64>, memory: impl rt::IntoLean<f64>, log_old: impl rt::IntoLean<f64>, log_new: impl rt::IntoLean<f64>) -> rt::Lean<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(solv); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(well); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a2: f64 = { let o = rt::IntoLean::<f64>::into_obj(like); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a3: f64 = { let o = rt::IntoLean::<f64>::into_obj(chemistry); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a4: f64 = { let o = rt::IntoLean::<f64>::into_obj(memory); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a5: f64 = { let o = rt::IntoLean::<f64>::into_obj(log_old); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a6: f64 = { let o = rt::IntoLean::<f64>::into_obj(log_new); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_MemoryCore_F64_dockLogRatio(__a0, __a1, __a2, __a3, __a4, __a5, __a6);
+            rt::Lean::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`path_log` on handles. Lean: `ReversibleSampling.MemoryCore.F64.pathLog : Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+    pub fn path_log(residual_sq: impl rt::IntoLean<f64>, paths: impl rt::IntoLean<f64>) -> rt::Lean<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(residual_sq); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(paths); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pathLog(__a0, __a1);
             rt::Lean::from_owned(rt::lean_box_float(__r))
         }
     }
@@ -376,6 +497,31 @@ pub mod local {
             let mut __frame = rt::PanicFrame::new();
             let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(ratio); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __r: f64 = l_ReversibleSampling_MemoryCore_F64_probability(__a0);
+            rt::Local::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`dock_log_ratio` on handles. Lean: `ReversibleSampling.MemoryCore.F64.dockLogRatio : Float → Float → Float → Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+    pub fn dock_log_ratio(solv: impl rt::IntoLean<f64>, well: impl rt::IntoLean<f64>, like: impl rt::IntoLean<f64>, chemistry: impl rt::IntoLean<f64>, memory: impl rt::IntoLean<f64>, log_old: impl rt::IntoLean<f64>, log_new: impl rt::IntoLean<f64>) -> rt::Local<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(solv); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(well); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a2: f64 = { let o = rt::IntoLean::<f64>::into_obj(like); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a3: f64 = { let o = rt::IntoLean::<f64>::into_obj(chemistry); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a4: f64 = { let o = rt::IntoLean::<f64>::into_obj(memory); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a5: f64 = { let o = rt::IntoLean::<f64>::into_obj(log_old); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a6: f64 = { let o = rt::IntoLean::<f64>::into_obj(log_new); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_MemoryCore_F64_dockLogRatio(__a0, __a1, __a2, __a3, __a4, __a5, __a6);
+            rt::Local::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`path_log` on handles. Lean: `ReversibleSampling.MemoryCore.F64.pathLog : Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+    pub fn path_log(residual_sq: impl rt::IntoLean<f64>, paths: impl rt::IntoLean<f64>) -> rt::Local<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(residual_sq); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(paths); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pathLog(__a0, __a1);
             rt::Local::from_owned(rt::lean_box_float(__r))
         }
     }

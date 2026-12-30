@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/inductive"))
 import mayer  # noqa: E402
 import site_loss  # noqa: E402
 import repeat_site  # noqa: E402
+from nucleus_screen import registered_components  # noqa: E402
 import joint_site  # noqa: E402
 import negative_factorial as negatives  # noqa: E402
 from factorial_eval import paired_summary  # noqa: E402
@@ -335,6 +336,12 @@ class MayerTest(unittest.TestCase):
         )
         self.assertEqual(stats["kept"], 1)
         self.assertEqual(stats["alternative"], 0)
+
+    def test_nucleus_counts_recruits_but_not_unrelated_clusters(self):
+        edges = [(0, 1), (1, 3), (4, 5), (5, 6), (6, 7)]
+        self.assertEqual(registered_components(8, 3, edges), (4, 3, 1))
+        self.assertEqual(registered_components(8, 3, []), (1, 1, 0))
+        self.assertEqual(registered_components(8, 0, edges), (4, 0, 0))
 
     def test_fragment_graph_separates_replacements_and_misregistered_edges(self):
         p = [pose(np.array([x, 0.0, 0.0]), np.eye(3)) for x in (0, 3.8, 7.6)]

@@ -26,12 +26,37 @@ fn marked_log_acceptance_matches_joint_density() {
             rev *= new;
             expected *= (floor * f + prior * p + rate * b) / (floor * f + prior * p + rate * a);
         }
-        let log_q = qr.ln() - qf.ln();
-        let accept = core_mc::probability(core_mc::log_ratio(y - x, dm, log_q));
-        let reverse = core_mc::probability(core_mc::log_ratio(x - y, -dm, -log_q));
+        let chem = y - x - 0.75;
+        let accept = core_mc::probability(core_mc::dock_log_ratio(
+            1.,
+            -0.5,
+            0.25,
+            chem,
+            dm,
+            qr.ln(),
+            qf.ln(),
+        ));
+        let reverse = core_mc::probability(core_mc::dock_log_ratio(
+            -1.,
+            0.5,
+            -0.25,
+            -chem,
+            -dm,
+            qf.ln(),
+            qr.ln(),
+        ));
         assert!((accept / expected.min(1.) - 1.).abs() < 1e-12);
         assert!((fwd * accept / (rev * reverse) - 1.).abs() < 1e-12);
     }
+}
+
+#[test]
+fn local_path_gate_corrects_for_new_paths_and_reverse_drift() {
+    let forward = core_mc::path_log(4., 2.);
+    let reverse = core_mc::path_log(6., 8.);
+    let a = core_mc::dock_log_ratio(0., 0., 0., -0.5, 0., reverse, forward);
+    let expected = (-0.5_f64).exp() / 4.;
+    assert!((core_mc::probability(a) - expected).abs() < 1e-14);
 }
 
 #[test]

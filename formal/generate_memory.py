@@ -9,10 +9,11 @@ import tempfile
 
 root = Path(__file__).resolve().parent
 modules = {
-    "Memory": "total intensity countDelta slotDelta logRatio probability",
+    "Memory": "total intensity countDelta slotDelta logRatio probability dockLogRatio pathLog",
     "Physics": (
         "atomEnergy capped mayerEnergy interfaceWeight binPosition junction wedge haar floorDensity markDensity "
-        "mixtureLog componentLog bond dockWeight translationLimit inSupport mixtureBranch"
+        "mixtureLog componentLog bond dockWeight translationLimit inSupport mixtureBranch "
+        "repeatKernel repeatScore repeatEnergy"
     ),
 }
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tetramer_mc::{
     geometry::{Placed, Shape, SphereTree},
     math::Pose,
-    morph_mc::crystal_balance::{crystal_dock_flux, fragment_properties, site_integral},
+    morph_mc::crystal_balance::{dock_flux, fragment_properties, site_integral},
 };
 
 #[derive(Parser)]
@@ -19,7 +19,12 @@ enum Probe {
         pair_basis: bool,
     },
     /// Check augmented-state docking flux from a B1 move-scan seed directory.
-    Balance { root: PathBuf },
+    Balance {
+        root: PathBuf,
+        /// Use the repeat-release replica directory layout instead of move-scan.
+        #[arg(long)]
+        replica: Option<usize>,
+    },
     /// Initial seed detachment energies and hard monomer volume.
     Fragment { dir: PathBuf },
     /// Fixed-cell periodic local-move stability control.
@@ -54,7 +59,7 @@ fn main() -> Result<()> {
             seed,
             pair_basis,
         } => tetramer_mc::morph_mc::crystal_balance::site_bank(&dir, samples, seed, pair_basis),
-        Probe::Balance { root } => crystal_dock_flux(&root),
+        Probe::Balance { root, replica } => dock_flux(&root, replica),
         Probe::Fragment { dir } => fragment_properties(&dir),
         Probe::Periodic {
             dir,

@@ -2603,6 +2603,21 @@ pub struct DockSettings {
 pub struct MoveStats {
     pub dock_attempts: u64,
     pub dock_accepted: u64,
+    #[serde(default)]
+    pub repeat_attempts: u64,
+    #[serde(default)]
+    pub repeat_draws: u64,
+    #[serde(default)]
+    pub repeat_valid: u64,
+    #[serde(default)]
+    pub repeat_accepted: u64,
+    /// Sums over valid repeat draws with reverse support, excluding uniform draws.
+    #[serde(default)]
+    pub repeat_log_proposal_sum: f64,
+    #[serde(default)]
+    pub repeat_log_target_sum: f64,
+    #[serde(default)]
+    pub repeat_acceptance_sum: f64,
     pub attempts: u64,
     pub wall_rejected: u64,
     pub hard_rejected: u64,
@@ -5092,7 +5107,10 @@ impl MorphMc {
             0.0
         };
         let mut e_coop = if self.chem.endpoint_repeat != 0. {
-            -self.chem.endpoint_repeat * self.repeat_insertion(b, pose_b, contacts.iter().map(|x| x.0))
+            physics_core::repeat_energy(
+                self.chem.endpoint_repeat,
+                self.repeat_insertion(b, pose_b, contacts.iter().map(|x| x.0)),
+            )
         } else {
             0.
         };
@@ -5376,7 +5394,7 @@ impl MorphMc {
         let has_junc = self.chem.has_junction();
         let univ_sym = self.chem.cos_sat[0] > 0.0;
         let mut e_coop = if self.chem.endpoint_repeat != 0. {
-            -self.chem.endpoint_repeat * repeat::matrix(mat, vertices, poses)
+            physics_core::repeat_energy(self.chem.endpoint_repeat, repeat::matrix(mat, vertices, poses))
         } else {
             0.
         };
@@ -5738,37 +5756,54 @@ impl MorphMc {
         if comps.is_empty() || w_sum <= 0. {
             return uniform;
         }
+        let reach = dock_reach(comps, d.sigma_translation);
+        let relative = self.body_grid.near_within(&x.position, reach).filter_map(|a| {
+            if !spectator(a) {
+                return None;
+            }
+            let pa = self.poses[a];
+            let dx = sub(x.position, pa.position);
+            if crate::math::dot(dx, dx) > reach * reach {
+                return None;
+            }
+            Some(Pose {
+                position: matvec(transpose(rotation(pa.orientation)), dx),
+                orientation: quat_mul(quat_conj(pa.orientation), x.orientation),
+            })
+        });
+        Self::gaussian_log_mixture(d, comps, w_sum, u, uniform, anchors, relative)
+    }
+
+    fn gaussian_log_mixture(
+        d: &DockSettings,
+        comps: &[(Pose, f64)],
+        w_sum: f64,
+        u: f64,
+        uniform: f64,
+        anchors: usize,
+        relative: impl Iterator<Item = Pose>,
+    ) -> f64 {
         let (st, sr) = (d.sigma_translation, d.sigma_rotation);
         let norm_t = -1.5 * (2. * std::f64::consts::PI * st * st).ln();
         let norm_r = (8. * std::f64::consts::PI * std::f64::consts::PI).ln()
             - 1.5 * (2. * std::f64::consts::PI * sr * sr).ln();
         let mut terms = Vec::new();
         let lw_base = physics_core::mixture_log(u, anchors as f64, w_sum);
-        let max_anchor_dist = dock_reach(comps, st);
-        let max_d2 = max_anchor_dist * max_anchor_dist;
         let limit = physics_core::translation_limit(st);
         let inv_2st2 = 1. / (2. * st * st);
         let inv_2sr2 = 1. / (2. * sr * sr);
-        for a in self.body_grid.near_within(&x.position, max_anchor_dist) {
-            if !spectator(a) {
-                continue;
-            }
-            let pa = self.poses[a];
-            let dx = sub(x.position, pa.position);
-            if dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2] > max_d2 {
-                continue;
-            }
-            let rat = transpose(rotation(pa.orientation));
-            let trel = matvec(rat, dx);
-            let qrel = quat_mul(quat_conj(pa.orientation), x.orientation);
+        for pose in relative {
             for &(c, w_c) in comps {
-                let dt = sub(trel, c.position);
+                let dt = sub(pose.position, c.position);
                 let t2 = dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2];
                 if !physics_core::in_support(t2, limit) {
                     continue;
                 }
-                let cos_half = quat_abs_dot(c.orientation, qrel);
+                let cos_half = quat_abs_dot(c.orientation, pose.orientation);
                 let theta = 2. * cos_half.acos();
+                if theta >= std::f64::consts::PI {
+                    continue;
+                }
                 terms.push(physics_core::component_log(
                     lw_base, w_c, norm_t, norm_r, t2, theta, inv_2st2, inv_2sr2,
                 ));
@@ -5782,7 +5817,7 @@ impl MorphMc {
         m + terms.iter().map(|t| (t - m).exp()).sum::<f64>().ln()
     }
 
-    fn dock_proposal_ratio(
+    fn dock_log_densities(
         &self,
         b: usize,
         new: Pose,
@@ -5790,13 +5825,30 @@ impl MorphMc {
         comps: &[(Pose, f64)],
         w_sum: f64,
         u: f64,
-    ) -> f64 {
-        self.dock_log_density(b, self.poses[b], d, comps, w_sum, u)
-            - self.dock_log_density(b, new, d, comps, w_sum, u)
+    ) -> (f64, f64) {
+        (
+            self.dock_log_density(b, self.poses[b], d, comps, w_sum, u),
+            self.dock_log_density(b, new, d, comps, w_sum, u),
+        )
     }
 
     /// One docking Metropolis-Hastings step on a uniformly chosen non-fixed body.
     pub fn step_dock(&mut self, rng: &mut StdRng, d: &DockSettings) -> Result<bool> {
+        self.step_dock_impl(rng, d, false)
+    }
+
+    /// Copy a spectator interface onto an adjacent spectator, without a repeat energy.
+    pub fn step_repeat_dock(&mut self, rng: &mut StdRng, d: &DockSettings) -> Result<bool> {
+        ensure!(
+            self.chem.endpoint_repeat == 0. && (d.library || d.memory_only)
+                && d.sigma_translation.is_finite() && d.sigma_translation > 0.
+                && d.sigma_rotation.is_finite() && d.sigma_rotation > 0.,
+            "repeat proposals require library or memory docking, positive widths and no repeat energy"
+        );
+        self.step_dock_impl(rng, d, true)
+    }
+
+    fn step_dock_impl(&mut self, rng: &mut StdRng, d: &DockSettings, repeat: bool) -> Result<bool> {
         let free: Vec<usize> = (0..self.poses.len()).filter(|&b| !self.fixed[b]).collect();
         ensure!(
             !free.is_empty()
@@ -5819,10 +5871,13 @@ impl MorphMc {
         let b = free[rng.random_range(0..free.len())];
         let old = self.poses[b];
         self.stats.dock_attempts += 1;
+        self.stats.repeat_attempts += u64::from(repeat);
         // Components: the contact library of the other bodies (unchanged by this move), or
         // the Poisson memory slots only when `memory_only` is set, or the fixed list.
         // Without components the proposal is uniform with probability one.
-        let comps: Vec<(Pose, f64)> = if d.learned.is_some() {
+        let comps: Vec<(Pose, f64)> = if repeat {
+            self.repeat_centers(b)
+        } else if d.learned.is_some() {
             Vec::new()
         } else {
             self.weighted_dock_components(b, d)
@@ -5833,7 +5888,10 @@ impl MorphMc {
         } else {
             d.uniform_weight
         };
-        let new = if rng.random::<f64>() < u {
+        let uniform = rng.random::<f64>() < u;
+        let copied = repeat && !uniform;
+        self.stats.repeat_draws += u64::from(copied);
+        let new = if uniform {
             let r = self.wall.radius;
             let position = loop {
                 let x: Vec3 = std::array::from_fn(|_| (2. * rng.random::<f64>() - 1.) * r);
@@ -5857,9 +5915,14 @@ impl MorphMc {
                 None => return Ok(false),
             }
         } else {
-            let others: Vec<usize> = (0..self.poses.len()).filter(|&a| a != b).collect();
-            let a = others[rng.random_range(0..others.len())];
-            let c = if d.library_beta == 0. {
+            let pa = if repeat {
+                // Repeat centers already include the anchor in world coordinates.
+                Pose { position: [0.; 3], orientation: [1., 0., 0., 0.] }
+            } else {
+                let others: Vec<usize> = (0..self.poses.len()).filter(|&a| a != b).collect();
+                self.poses[others[rng.random_range(0..others.len())]]
+            };
+            let c = if repeat || d.library_beta == 0. {
                 comps[rng.random_range(0..comps.len())].0
             } else {
                 let mut v = rng.random::<f64>() * w_sum;
@@ -5892,13 +5955,30 @@ impl MorphMc {
                 [(theta / 2.).cos(), w[0] * s, w[1] * s, w[2] * s]
             };
             let rrel = matmul(rotation(c.orientation), rotation(e));
-            let pa = self.poses[a];
             let ra = rotation(pa.orientation);
             Pose {
                 position: add(pa.position, matvec(ra, t)),
                 orientation: quaternion(matmul(ra, rrel)),
             }
         };
+        self.finish_dock(rng, b, new, copied, |mc| {
+            Some(if repeat {
+                (mc.repeat_log_density(old, d, &comps), mc.repeat_log_density(new, d, &comps))
+            } else {
+                mc.dock_log_densities(b, new, d, &comps, w_sum, u)
+            })
+        })
+    }
+
+    fn finish_dock(
+        &mut self,
+        rng: &mut StdRng,
+        b: usize,
+        new: Pose,
+        copied: bool,
+        log_densities: impl FnOnce(&Self) -> Option<(f64, f64)>,
+    ) -> Result<bool> {
+        let old = self.poses[b];
         self.stats.attempts += 1;
         if !self.wall.contains(new) {
             self.stats.wall_rejected += 1;
@@ -5908,15 +5988,26 @@ impl MorphMc {
             self.stats.hard_rejected += 1;
             return Ok(false);
         }
+        let Some((log_old, log_new)) = log_densities(self) else {
+            return Ok(false);
+        };
+        self.stats.repeat_valid += u64::from(copied);
         let delta = self.single_body_well_and_chem_delta(b, old, new);
         let d_well = -self.well.epsilon * delta.dp_well as f64;
         let (dl, old_likes, new_likes) = self.single_body_like_delta(b, old, new);
         let update = self.solv.propose(&[(b, new)])?;
-        let log_ratio = self.dock_proposal_ratio(b, new, d, &comps, w_sum, u);
         let (dm, sums, n_entries, partners) = self.memory_delta(b, new);
-        let de = update.delta + d_well + self.like.weight * dl + delta.dc_chem;
-        let a = memory_core::log_ratio(de, dm, log_ratio);
+        let a = memory_core::dock_log_ratio(
+            update.delta, d_well, self.like.weight * dl, delta.dc_chem, dm, log_old, log_new,
+        );
         ensure!(!a.is_nan(), "NaN docking acceptance");
+        if copied {
+            self.stats.repeat_log_proposal_sum += log_old - log_new;
+            self.stats.repeat_log_target_sum += memory_core::log_ratio(
+                update.delta + d_well + self.like.weight * dl + delta.dc_chem, dm, 0.,
+            );
+            self.stats.repeat_acceptance_sum += memory_core::probability(a);
+        }
         if accept_log_ratio(a, rng) {
             self.solv.commit(update);
             self.pair_count += delta.dp_well;
@@ -5929,6 +6020,7 @@ impl MorphMc {
             self.commit_memory(b, old.position, sums, n_entries, &partners);
             self.stats.accepted += 1;
             self.stats.dock_accepted += 1;
+            self.stats.repeat_accepted += u64::from(copied);
             return Ok(true);
         }
         Ok(false)

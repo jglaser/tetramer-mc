@@ -1,5 +1,14 @@
 import ReversibleSampling
 
+#print axioms ReversibleSampling.RepeatDock.kernel_swap
+#print axioms ReversibleSampling.RepeatDock.score_swap
+#print axioms ReversibleSampling.RepeatDock.incident_delta
+#print axioms ReversibleSampling.RepeatDock.dock_balance
+#print axioms ReversibleSampling.RepeatDock.path_balance
+#print axioms ReversibleSampling.RepeatDock.gate_eq_mh
+#print axioms ReversibleSampling.RepeatDock.hard_gate_eq_mh
+#print axioms ReversibleSampling.RepeatDock.kernel_correct
+
 #print axioms ReversibleSampling.PhysicsCore.atom_swap
 #print axioms ReversibleSampling.PhysicsCore.cap_bounds
 #print axioms ReversibleSampling.PhysicsCore.bin_bounds

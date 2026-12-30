@@ -19,6 +19,14 @@ namespace ReversibleSampling.MemoryCore
 @[inline] def logRatio {α : Type} [Neg α] [Add α] (energy memory proposal : α) : α :=
   -energy + memory + proposal
 
+@[inline] def dockLogRatio {α : Type} [Neg α] [Add α] [Sub α]
+    (solv well like chemistry memory logOld logNew : α) : α :=
+  logRatio (solv + well + like + chemistry) memory (logOld - logNew)
+
+@[inline] def pathLog {α : Type} [Neg α] [Sub α] [Div α] (log : α → α)
+    (two residualSq paths : α) : α :=
+  -residualSq / two - log paths
+
 @[inline] def probability {α : Type} [LE α] [DecidableLE α]
     (exp : α → α) (zero one ratio : α) : α :=
   if zero ≤ ratio then one else exp ratio
@@ -34,6 +42,10 @@ def intensity (floor prior rate floorDensity priorDensity contactSum : Float) : 
 def countDelta (rate old new : Float) : Float := MemoryCore.countDelta rate old new
 def slotDelta (old new : Float) : Float := MemoryCore.slotDelta Float.log old new
 def logRatio (energy memory proposal : Float) : Float := MemoryCore.logRatio energy memory proposal
+def dockLogRatio (solv well like chemistry memory logOld logNew : Float) : Float :=
+  MemoryCore.dockLogRatio solv well like chemistry memory logOld logNew
+def pathLog (residualSq paths : Float) : Float :=
+  MemoryCore.pathLog Float.log (2 : UInt64).toFloat residualSq paths
 -- Avoid pulling arbitrary-precision Nat conversion into the generated hot path.
 def probability (ratio : Float) : Float :=
   MemoryCore.probability Float.exp (0 : UInt64).toFloat (1 : UInt64).toFloat ratio

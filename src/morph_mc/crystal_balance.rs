@@ -89,7 +89,7 @@ fn log_q(mc: &MorphMc, b: usize, p: Pose, d: &DockSettings) -> f64 {
     let weights: Vec<_> = m
         .slot_energies
         .iter()
-        .map(|e| (-d.library_beta * e).exp())
+        .map(|e| (-d.library_beta * e).clamp(-25., 25.).exp())
         .collect();
     let factor =
         (1. - d.uniform_weight) / ((mc.poses.len() - 1) as f64 * weights.iter().sum::<f64>());
@@ -115,21 +115,36 @@ fn log_accept(mc: &MorphMc, b: usize, new: Pose, d: &DockSettings) -> f64 {
     assert!(mc.hard_valid(b, new));
     let comps = mc.weighted_dock_components(b, d);
     let sum = comps.iter().map(|v| v.1).sum();
-    let ratio = mc.dock_proposal_ratio(b, new, d, &comps, sum, d.uniform_weight);
+    let (log_old, log_new) = mc.dock_log_densities(b, new, d, &comps, sum, d.uniform_weight);
     let de = mc.single_body_well_and_chem_delta(b, old, new).dc_chem;
-    memory_core::log_ratio(de, mc.memory_delta(b, new).0, ratio).min(0.)
+    memory_core::dock_log_ratio(0., 0., 0., de, mc.memory_delta(b, new).0, log_old, log_new).min(0.)
 }
 
 pub fn crystal_dock_flux(root: &Path) -> Result<()> {
+    dock_flux(root, None)
+}
+
+pub fn dock_flux(root: &Path, replica: Option<usize>) -> Result<()> {
     let mut count = 0;
     for entry in fs::read_dir(root)? {
-        let dir = entry?.path().join("released");
-        let read = |name| fs::read(dir.join(name));
-        let cfg: serde_json::Value = serde_json::from_slice(&read("config.json")?)?;
+        let folder = entry?.path();
+        if !folder.is_dir() {
+            continue;
+        }
+        let dir = match replica {
+            Some(i) => folder.join("repeat").join(i.to_string()),
+            None => folder.join("released"),
+        };
+        let inputs = if replica.is_some() { &folder } else { &dir };
+        let read = |name| fs::read(inputs.join(name));
+        let cfg: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
         let seed = cfg["seed"].as_u64().unwrap();
         let radius = cfg["vessel_radius"].as_f64().unwrap();
         let tree = SphereTree::new(serde_json::from_slice(&read("shape.json")?)?)?;
         let chem: ChemistryModel = serde_json::from_slice(&read("endpoint.json")?)?;
+        if let Some(i) = replica {
+            ensure!(seed == i as u64 && chem.endpoint_repeat != 0.);
+        }
         let line = std::io::BufReader::new(fs::File::open(dir.join("trajectory.jsonl"))?)
             .lines()
             .next()
@@ -171,16 +186,34 @@ pub fn crystal_dock_flux(root: &Path) -> Result<()> {
         ensure!(poses.len() == 256 && !mc.memory_slots().unwrap().is_empty());
         let x = log_target(&mc);
         let mut worst = 0.0_f64;
+        // Find one bath pose valid even before removing a seed molecule.
+        // A fixed ray or orientation can be entirely blocked in a dense bath.
+        let mut rng = StdRng::seed_from_u64(seed);
+        let bath = if replica.is_some() {
+            let candidate = (0..100_000).find_map(|_| {
+                let mut p = crate::math::uniform_pose(&mut rng, [2. * radius; 3]);
+                p.position = sub(p.position, [radius; 3]);
+                (mc.hard_valid(usize::MAX, p)
+                    && poses[..32].iter().all(|&q| !mc.in_contact_poses(p, q)))
+                    .then_some(p)
+            });
+            Some(candidate.ok_or_else(|| anyhow::anyhow!("{dir:?}: no valid bath pose"))?)
+        } else {
+            None
+        };
         for b in 0..32 {
             let mut moved = poses.clone();
             let old = poses[b];
-            let new = (1..100)
-                .map(|i| Pose {
-                    position: [100. + i as f64, 80., 0.],
-                    ..old
+            let new = bath
+                .or_else(|| {
+                    (1..100)
+                        .map(|i| Pose {
+                            position: [100. + i as f64, 80., 0.],
+                            ..old
+                        })
+                        .find(|&p| mc.hard_valid(b, p))
                 })
-                .find(|&p| mc.hard_valid(b, p))
-                .ok_or_else(|| anyhow::anyhow!("no valid destination for body {b}"))?;
+                .ok_or_else(|| anyhow::anyhow!("{dir:?}: no valid destination for body {b}"))?;
             moved[b] = new;
             let mut reverse = state(moved)?;
             reverse.memory = mc.memory.clone();

@@ -225,6 +225,12 @@ enum Cmd {
         /// of a fixed component list or learned model.
         #[arg(long)]
         dock_library: bool,
+        /// Fraction of single-body dock steps using local spectator repeats instead of library/memory.
+        #[arg(long, default_value_t = 0.)]
+        dock_repeat_fraction: f64,
+        /// Use repeat-directed local moves within aggregates instead of global copies.
+        #[arg(long)]
+        dock_repeat_local: bool,
         /// Atom-gap threshold of a library contact, A.
         #[arg(long, default_value_t = 2.8)]
         dock_library_gap: f64,
@@ -959,6 +965,8 @@ fn main() -> Result<()> {
             dock_sigma_rotation_degrees,
             dock_uniform_weight,
             dock_library,
+            dock_repeat_fraction,
+            dock_repeat_local,
             dock_library_gap,
             dock_library_beta,
             surface_prior_samples,
@@ -1041,6 +1049,20 @@ fn main() -> Result<()> {
             )?;
             let salt_concs_effective = chem.salt_concs;
             let hofmeister_weights_effective = chem.hofmeister_weights;
+            ensure!(
+                !dock_repeat_local || (dock_repeat_fraction > 0.
+                    && dock_sigma_translation.is_finite() && dock_sigma_translation > 0.
+                    && dock_sigma_rotation_degrees.is_finite() && dock_sigma_rotation_degrees > 0.),
+                "--dock-repeat-local requires positive --dock-repeat-fraction and dock widths"
+            );
+            ensure!(
+                (0.0..=1.0).contains(&dock_repeat_fraction)
+                    && (dock_repeat_fraction == 0.
+                        || ((dock_library || memory_only) && dock_probability > 0.
+                            && chem.endpoint_repeat == 0.)),
+                "--dock-repeat-fraction requires [0,1], positive docking probability, \
+                 --dock-library or --memory-only, and no endpoint_repeat energy"
+            );
             let mut mc = mc
                 .with_like_charge(LikeCharge {
                     weight: like_charge_weight,
@@ -1123,7 +1145,8 @@ fn main() -> Result<()> {
                 "salt_type": salt_type, "salt_concentration_m": salt_concentration_m,
                 "salt_concs_effective": salt_concs_effective,
                 "hofmeister_weights_effective": hofmeister_weights_effective,
-                "dock_library_beta": dock_library_beta,
+                "dock_library_beta": dock_library_beta, "dock_repeat_fraction": dock_repeat_fraction,
+                "dock_repeat_local": dock_repeat_local,
                 "surface_prior_samples": surface_prior_samples,
                 "surface_prior_beta": surface_prior_beta,
                 "surface_prior_generated_poses": surf_prior.len(),
@@ -1215,6 +1238,7 @@ fn main() -> Result<()> {
                     &json!({"components": dock_components, "model": dock_model, "library": dock_library && !memory_only,
                     "memory_only": memory_only,
                     "library_gap": dock_library_gap, "probability": dock_probability,
+                    "repeat_fraction": dock_repeat_fraction, "repeat_local": dock_repeat_local,
                     "sigma_translation": dock_sigma_translation, "sigma_rotation_degrees": dock_sigma_rotation_degrees,
                     "uniform_weight": dock_uniform_weight}),
                 )?,
@@ -1253,6 +1277,11 @@ fn main() -> Result<()> {
                         "attempts": s.attempts, "accepted": s.accepted, "hard_rejected": s.hard_rejected,
                         "wall_rejected": s.wall_rejected, "reinsertion_attempts": s.reinsertion_attempts,
                         "reinsertion_accepted": s.reinsertion_accepted, "dock_attempts": s.dock_attempts, "dock_accepted": s.dock_accepted,
+                        "repeat_attempts": s.repeat_attempts, "repeat_draws": s.repeat_draws,
+                        "repeat_valid": s.repeat_valid, "repeat_accepted": s.repeat_accepted,
+                        "repeat_log_proposal_sum": s.repeat_log_proposal_sum,
+                        "repeat_log_target_sum": s.repeat_log_target_sum,
+                        "repeat_acceptance_sum": s.repeat_acceptance_sum,
                         "cluster_attempts": s.cluster_attempts, "cluster_accepted": s.cluster_accepted,
                         "cluster_multibody_attempts": s.cluster_multibody_attempts, "cluster_multibody_accepted": s.cluster_multibody_accepted,
                         "cluster_dock_attempts": s.cluster_dock_attempts, "cluster_dock_accepted": s.cluster_dock_accepted,
@@ -1278,7 +1307,15 @@ fn main() -> Result<()> {
                     }
                     if let Some(d) = &dock {
                         if dock_probability > 0. && rng.random::<f64>() < dock_probability {
-                            mc.step_dock(&mut rng, d)?;
+                            if dock_repeat_fraction > 0. && rng.random::<f64>() < dock_repeat_fraction {
+                                if dock_repeat_local {
+                                    mc.step_repeat_local(&mut rng, d)?;
+                                } else {
+                                    mc.step_repeat_dock(&mut rng, d)?;
+                                }
+                            } else {
+                                mc.step_dock(&mut rng, d)?;
+                            }
                             continue;
                         }
                     }

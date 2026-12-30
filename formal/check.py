@@ -61,6 +61,7 @@ record = {
              "measure-preserving deterministic-involution specializations; conditional "
              "auxiliary marginal and hybrid invariance; marked Poisson memory refresh, "
              "birth-law necessity, docking reach and joint physical-move balance; "
+             "four-body incident energy changes and hard-rejecting marked docking kernel; "
              "endpoint symmetry, proposal and virial arithmetic; nonnegative importance-weight "
              "expectation, unbiased auxiliary-weight marginal, and randomized importance "
              "expectation identities; Poisson generating function, depletion mean/second "

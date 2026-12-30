@@ -2,11 +2,11 @@
 use super::*;
 use crate::math::uniform_pose;
 
-fn volume(h: Mat3) -> f64 {
+pub(super) fn volume(h: Mat3) -> f64 {
     h[0][0] * h[1][1] * h[2][2]
 }
 
-fn inverse(h: Mat3) -> Mat3 {
+pub(super) fn inverse(h: Mat3) -> Mat3 {
     let [[a, b, c], [_, d, e], [_, _, f]] = h;
     [
         [1. / a, -b / (a * d), (b * e - c * d) / (a * d * f)],
@@ -15,11 +15,11 @@ fn inverse(h: Mat3) -> Mat3 {
     ]
 }
 
-fn log_cell_ratio(n: usize, pressure: f64, v: f64, w: f64, de: f64) -> f64 {
+pub(super) fn log_cell_ratio(n: usize, pressure: f64, v: f64, w: f64, de: f64) -> f64 {
     -de - pressure * (w - v) + (n + 1) as f64 * (w / v).ln()
 }
 
-fn valid(h: Mat3, reach: f64) -> bool {
+pub(super) fn valid(h: Mat3, reach: f64) -> bool {
     let lengths = [h[0][0], h[1][1], h[2][2]];
     h[1][0] == 0.
         && h[2][0] == 0.
@@ -29,7 +29,7 @@ fn valid(h: Mat3, reach: f64) -> bool {
         && inverse(h).iter().all(|&r| 2. * reach * norm(r) < 1.)
 }
 
-fn random_pose(h: Mat3, rng: &mut StdRng) -> Pose {
+pub(super) fn random_pose(h: Mat3, rng: &mut StdRng) -> Pose {
     let mut p = uniform_pose(rng, [1.; 3]);
     p.position = matvec(h, p.position);
     p
@@ -77,15 +77,7 @@ fn deform(
     false
 }
 
-pub fn run(
-    dir: &Path,
-    seed: u64,
-    sweeps: usize,
-    pressure: Option<f64>,
-    fill: usize,
-    insertions: usize,
-    hard: bool,
-) -> Result<()> {
+pub(super) fn load(dir: &Path, hard: bool) -> Result<Bulk> {
     let mut cell: Cell = serde_json::from_slice(&fs::read(dir.join("cell.json"))?)?;
     let tree = SphereTree::new(serde_json::from_slice(&fs::read(dir.join("shape.json"))?)?)?;
     let chem: ChemistryModel = serde_json::from_slice(&fs::read(dir.join("endpoint.json"))?)?;
@@ -94,7 +86,6 @@ pub fn run(
             && !chem.endpoint_wedge.is_empty()
             && chem.endpoint_repeat == 0.
     );
-    ensure!(pressure.is_none_or(|p| p.is_finite() && p > 0.));
     let reach = 2. * tree.bound + 4.;
     ensure!(
         valid(cell.matrix, reach),
@@ -109,13 +100,26 @@ pub fn run(
         orientation: [1., 0., 0., 0.],
     };
     let kernel = crystal_balance::build_with_width(&tree, &chem, 1000., vec![origin], 0.)?;
-    let mut bulk = Bulk {
+    Ok(Bulk {
         cell,
         kernel,
         reach,
         epsilon: 0.,
         hard,
-    };
+    })
+}
+
+pub fn run(
+    dir: &Path,
+    seed: u64,
+    sweeps: usize,
+    pressure: Option<f64>,
+    fill: usize,
+    insertions: usize,
+    hard: bool,
+) -> Result<()> {
+    ensure!(pressure.is_none_or(|p| p.is_finite() && p > 0.));
+    let mut bulk = load(dir, hard)?;
     let mut rng = StdRng::seed_from_u64(seed);
     let mut probe = StdRng::seed_from_u64(seed ^ 0x749dfe25);
     for _ in 0..fill {

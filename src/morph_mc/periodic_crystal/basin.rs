@@ -79,6 +79,7 @@ fn links(
             let (patch, reverse) = if b < j { (a, c) } else { (c, a) };
             out.push(Link {
                 other: j,
+                shift: [0.; 2],
                 energy,
                 patch,
                 reverse,

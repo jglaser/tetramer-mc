@@ -3169,3 +3169,126 @@ paired Student intervals across seeds. See the kinetic map in
 column, but neither field shows a resolved intermediate maximum along
 the disorder axis. A maximum of fixed-packing Boltzmann weight need
 not indicate an equilibrium phase crossing.
+
+### Absolute free-energy paths, 6IZY
+
+Use the same `mc`, `phase-screen-1` and `replica-entropy-1` as above.
+Rebuild `crystal-probe` in release mode. Output directories must be
+new for sampling; `analyze` reads completed paths.
+
+```bash
+ti() { python tools/inductive/phase_free_energy.py "$mc" target/release "$mc/$1" "${@:2}"; }
+ti thermo-ref-1 reference --jobs 34 --order 24 --burn 200 --samples 400
+ti thermo-ref-2 reference --jobs 20 --order 36 --burn 800 --samples 2000 --seeds 621 622 623 624
+ti thermo-coupling-1 couple --jobs 48 --order 10 --burn 30 --samples 50
+ti thermo-coupling-2 couple --jobs 36 --eps 5 6 --order 10 --burn 40 --samples 60 --fine-volume --seeds 631 632 633 634
+for run in 1 2; do ti "thermo-coupling-$run" analyze --reference "$mc/thermo-ref-2"; done
+```
+
+The hard Einstein-molecule branch uses independent Gauss-Legendre
+windows in log(k+0.1); the hard isobaric reference uses 32 trial
+insertions per recorded sweep for each occupancy 1-44. All 45
+orientations fluctuate. The crystal keeps one center fixed and
+retains 3 A / 10 degree caps at zero spring. The pressure-integrated
+branch starts from random positions and uses isotropic log-volume
+moves with widths 0.03 and 0.25, adding 0.0003 and 0.003 for the
+refinement. The latter improves acceptance but need not mix volumes.
+
+Each coupling path has a hard warm-up, ten increasing Gauss-Legendre
+nodes, three full-strength windows, ten decreasing nodes, and a final
+hard window. Only the interior quadrature nodes enter the integrals.
+`summary.json` reports four-seed Student half-widths, up/down integrals
+and their difference (`loop`) separately for each phase. The gap is
+solid minus fluid, and `shift` is its paired field minus B1 change.
+`volume_moves` counts accepted resizes over the three full windows;
+`degree` and `volume` are means from the last of those windows.
+The finite-volume conventions, reference normalization and caveats
+are given in `quenched-chemistry.tex`.
+
+Refining the hard references changed the estimated cost of localization
+from 19.17 +/- 0.51 to 19.03 +/- 0.11 kBT per molecule. Chemistry
+integration places a candidate crossing around +5 to +6 for B1; the
+fields do not move it convincingly toward weaker cohesion. At +6 the
+paired shifts for fields 1 and 2 were +0.87 +/- 1.18 and +0.06 +/- 1.46
+on increasing coupling, +0.80 +/- 2.45 and +1.01 +/- 1.50 on decreasing
+coupling. Positive shifts disfavor the crystal. Seed intervals exclude
+systematic error: separate phase loops at +5 and +6 miss closure by
+1.93-3.51 kBT per molecule despite 53-59 accepted fluid volume moves
+on average over 300 full-strength sweeps. Do not fit coexistence lines
+to these results. A direct field-switch calculation at fixed cohesion
+would target the smaller differential effect, but must still demonstrate
+mixing within each phase.
+
+### Direct field exchange and an independent restraint cycle
+
+The 6IZY panel freezes the three winners in `reselection-1/summary.json`
+before any new trajectories. The B1, field 1 and field 2 winners are
+indices 16, 33 and 20 (zero-based), tiled 3x4x5, 5x3x4 and 3x4x5.
+Score every packing under every model, with one shared 60-body
+disordered reference. Do not compare a 45-body fluid to a 48-body
+crystal or give the field-selected lattice the B1 winner's free energy.
+
+```bash
+root="$mc/field-exchange-1"
+ex() { python tools/inductive/field_exchange.py "$mc" target/release "$root" "$@"; }
+ex --jobs 4 --seeds 711 712 --intervals 8 --preparation 120 --stride 1 --rounds 450
+for pack in B1 field1 field2; do
+  ref=(); base=()
+  if [[ $pack != B1 ]]; then
+    ref=(--shared-fluid "$root/B1-ref")
+    base=(--shared-fluid "$root/B1-baseline")
+  fi
+  ti "field-exchange-1/$pack-ref" reference --cell "$root/$pack/cell.json" \
+    --order 32 --burn 500 --samples 1200 --seeds 731 732 733 734 "${ref[@]}"
+  ti "field-exchange-1/$pack-baseline" couple --cell "$root/$pack/cell.json" \
+    --order 10 --burn 40 --samples 60 --fine-volume --eps 6 --models zero \
+    --seeds 741 742 743 744 "${base[@]}"
+done
+ex --pinned --jobs 36 --seeds 751 752 753 754
+ex --analyze --baseline --pinned
+ex --pinned --refresh --jobs 36 --seeds 751 752 753 754
+ex --analyze --baseline --pinned --refresh
+```
+
+`--jobs` counts whole ladders during exchange; each uses 17 workers
+at eight intervals per arm. Reduce concurrency on smaller hosts.
+Start from the perfect packing (random fill for the fluid), either
+running B1 at full strength or spending half the preparation under hard
+exclusion and ramping up the assigned Hamiltonian over the second half.
+The latter uses the listed seed plus 100000. During production alternate
+even and odd neighbor swaps of labels. Each row records walker ID, B1
+energy, two **total** endpoint energy differences, volume per molecule,
+coordination and accepted volume changes since the previous output.
+The probe checks all three energies of every final walker using the
+ordinary periodic kernel. No chemistry is added for template matching.
+
+`switch.json` discards the first third, estimates adjacent log partition
+ratios by Bennett's method and checks against trapezoidal integration.
+It retains both preparation histories, first-to-second-half drift,
+overlap, arm and full return counts, and both absolute integration
+directions. A full return means one walker visits one end, the opposite
+end and the original end. Local overlap is not evidence of a full
+return, and even a full return need not change the contact network.
+Only independent ladders, not samples, molecules or windows, count as
+replicates. The two seeds per history give very uncertain intervals.
+
+`--pinned` reverses the order of assembly of the solid Hamiltonian:
+six Gauss-Legendre chemistry nodes at K=100000, then 24 log-spring
+nodes down to zero, two unrestrained (still capped) windows, and
+the reverse path. Each window has 20 burn and 40 measurement sweeps.
+This supplies an independent solid free-energy difference without
+assuming the untethered hard-to-attractive path is reversible. Check
+both directions and both preparations before interpreting a crossing.
+`solid_cycle` compares each restraint direction to each B1 coupling
+direction **before** subtraction of the fluid. Pair the four independent
+blocks by index; the two directions of a single trajectory are not
+independent replicates. The `loop` sign is release minus retighten.
+
+`--refresh` writes separate `pinned-refresh` runs and `switch-refresh.json`.
+For K >= 0.25, half of the single-body proposals draw from the reference
+spring instead of perturbing the current pose. The rotation-vector
+Gaussian is thinned by the Haar Jacobian, and cap or hard-core violations
+are self-loops. The proposal ratio cancels the spring Boltzmann ratio;
+the chemistry energy change still enters acceptance. This changes
+sampling, not the Hamiltonian. Neither a smaller loop nor the absence
+of a statistical warning establishes equilibrium.

@@ -24,7 +24,7 @@ STARTS = ("bulk", "fluid", "slab")
 PRESSURE = 2800 * 6.02214076e-10
 
 
-def make_cell(ref, shape, start):
+def make_cell(ref, shape, start, tiling=None):
     xyz, rotations = arrays(ref["poses"])
     lengths = np.array([np.ptp(x) / k for x, k in zip(xyz.T, (2, 2, 3), strict=True)])
     reach = (
@@ -32,6 +32,10 @@ def make_cell(ref, shape, start):
     )
     repeats = np.maximum(3, np.ceil(2.1 * reach / lengths).astype(int))
     repeats[2] = max(4, repeats[2])
+    if tiling is not None:
+        if np.any(tiling < repeats):
+            raise ValueError("insufficient image separation")
+        repeats = np.array(tiling)
     box = lengths * repeats
     fill = 0
     poses = []

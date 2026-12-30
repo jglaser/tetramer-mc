@@ -10,6 +10,12 @@ use tetramer_mc::{
 
 #[derive(Parser)]
 enum Probe {
+    /// Exchange walkers between the two frozen fields through their B1 reference.
+    Exchange {
+        dir: PathBuf,
+        schedule: PathBuf,
+        seed: u64,
+    },
     /// Importance samples for a bulk or surface vacancy at body zero.
     SiteBank {
         dir: PathBuf,
@@ -44,6 +50,12 @@ enum Probe {
         arm: String,
         seed: u64,
         sweeps: usize,
+    },
+    /// Free energy windows: Einstein springs, hard insertions or chemistry coupling.
+    Thermo {
+        dir: PathBuf,
+        schedule: PathBuf,
+        seed: u64,
     },
     /// Periodic phase diagnostic: local moves and relocation, optional variable cell.
     Phase {
@@ -81,6 +93,16 @@ enum Probe {
 
 fn main() -> Result<()> {
     match Probe::parse() {
+        Probe::Exchange {
+            dir,
+            schedule,
+            seed,
+        } => tetramer_mc::morph_mc::periodic_crystal::exchange::run(&dir, &schedule, seed),
+        Probe::Thermo {
+            dir,
+            schedule,
+            seed,
+        } => tetramer_mc::morph_mc::periodic_crystal::thermo::run(&dir, &schedule, seed),
         Probe::SiteBank {
             dir,
             samples,

@@ -25,6 +25,8 @@ import cycle_replication as replication  # noqa: E402
 import contact_response as response  # noqa: E402
 import phase_screen as phase  # noqa: E402
 import phase_competition as competition_phase  # noqa: E402
+import phase_free_energy as thermo  # noqa: E402
+import field_exchange as exchange  # noqa: E402
 from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
 from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
@@ -51,6 +53,83 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_bennett_two_state_free_energy(self):
+        # State weights (1,1) become (1,3), so Z1/Z0=2.
+        work = -np.log([1, 3])
+        df, overlap = exchange.bar(work[[0, 0, 1, 1]], work[[0, 1, 1, 1]])
+        self.assertAlmostEqual(df, -np.log(2))
+        self.assertTrue(0 < overlap < 1)
+
+    def test_exchange_arms_and_mixing_are_separate(self):
+        x = np.zeros((12, 5, 7))
+        x[:, :, 0] = np.arange(5)
+        x[:, :, 2] = exchange.N * np.array([-2, -2, -2, 20, 20])
+        x[:, :, 3] = exchange.N * np.array([10, 10, 3, 3, 3])
+        report = exchange.summarize(x, 2)
+        self.assertAlmostEqual(report["field1"]["bar"], -2)
+        self.assertAlmostEqual(report["field2"]["bar"], 3)
+        self.assertEqual(report["trips"], 0)
+        x[5, 1, 0] = 0
+        with self.assertRaises(ValueError):
+            exchange.summarize(x, 2)
+
+    def test_round_trip_requires_a_return(self):
+        ids = np.array([[0, 1, 2], [1, 0, 2], [1, 2, 0], [1, 0, 2], [0, 1, 2]])
+        self.assertEqual(exchange.trips(ids[:3]), 0)
+        self.assertEqual(exchange.trips(ids), 1)
+        self.assertEqual(exchange.trips(ids + 11), 1)
+
+    def test_pinned_path_reverses_spring_sign_and_excludes_hold(self):
+        schedule = exchange.pinned_schedule()
+        frames = []
+        for beta, k in zip(schedule["coupling"], schedule["springs"], strict=True):
+            # Integral of H=1/(k+shift) is known in log spring coordinates.
+            h = 1 / (k + thermo.SHIFT) if k else 1e6
+            frames.append(dict(samples=[[h, 0, 0, 2 * beta]]))
+        expected = 1 - np.log1p(thermo.KMAX / thermo.SHIFT)
+        np.testing.assert_allclose(exchange.spring_paths(frames), [expected, expected])
+        for frame in frames[len(frames) // 2 :]:
+            frame["samples"][0][3] += 4
+            frame["samples"][0][0] *= 2
+        np.testing.assert_allclose(
+            exchange.spring_paths(frames), [expected, 3 + 2 * expected]
+        )
+
+    def test_einstein_reference_integrates_normalized_rotations(self):
+        from scipy.integrate import quad
+
+        # At N=1 the sole position is free; only the orientation has a spring.
+        scale = np.sqrt(thermo.KMAX) * thermo.LEVER
+        rot = quad(
+            lambda y: (
+                2 * np.sin(y / (2 * scale)) ** 2 * np.exp(-(y**2) / 2) / (np.pi * scale)
+            ),
+            0,
+            12,
+            epsabs=1e-24,
+        )[0]
+        self.assertAlmostEqual(thermo.einstein(1, 40), -np.log(40 * rot))
+
+    def test_pressure_reference_recovers_truncated_ideal_gas(self):
+        from scipy.special import gammaincc
+
+        p, lower = 0.4, 3
+        z = gammaincc(np.arange(1, 7), p * lower) / p ** np.arange(6)
+        self.assertAlmostEqual(
+            thermo.hard_fluid(p, lower, z[2:] / z[1:-1]), -np.log(z[-1]) / 5
+        )
+        with self.assertRaises(ValueError):
+            thermo.hard_fluid(p, lower, [0])
+
+    def test_coupling_loop_excludes_endpoint_holds(self):
+        nodes, weights = thermo.quadrature(4)
+        energy = [0, *nodes**2, 9, 9, 9, *reversed(nodes**3), 0]
+        frames = [dict(samples=[[e, 10, 1]], changes=0) for e in energy]
+        up, down, loop, *_ = thermo.integrate(frames, weights)
+        self.assertAlmostEqual(up, 1 / 3)
+        self.assertAlmostEqual(down, 1 / 4)
+        self.assertAlmostEqual(loop, 1 / 12)
+
     def test_energy_matched_contrast_pairs_before_estimating_uncertainty(self):
         seeds = [1, 2, 3]
         rows = []

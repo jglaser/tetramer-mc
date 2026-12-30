@@ -5,7 +5,9 @@ use rand::SeedableRng;
 use std::{fs, path::Path};
 
 pub mod basin;
+pub mod exchange;
 pub mod phase;
+pub mod thermo;
 
 #[derive(Clone, serde::Deserialize)]
 struct Cell {
@@ -20,6 +22,7 @@ struct Cell {
 struct Link {
     other: usize,
     energy: f64,
+    shift: [f64; 2],
     patch: PatchContact,
     reverse: PatchContact,
 }
@@ -35,7 +38,7 @@ struct Bulk {
 impl Bulk {
     // All cell heights exceed twice the interaction reach, so any interacting
     // image is unique and lies within the central fractional parallelepiped.
-    fn links(&self, b: usize, p: Pose) -> Option<Vec<Link>> {
+    fn candidates(&self, b: usize, p: Pose) -> Option<Vec<(usize, Pose, Pose)>> {
         let mut candidates = Vec::new();
         for (j, &other) in self.cell.poses.iter().enumerate() {
             if j == b {
@@ -57,8 +60,12 @@ impl Bulk {
             }
             candidates.push((j, a, c));
         }
+        Some(candidates)
+    }
+
+    fn links(&self, b: usize, p: Pose) -> Option<Vec<Link>> {
         let mut links = Vec::new();
-        for (j, a, c) in candidates {
+        for (j, a, c) in self.candidates(b, p)? {
             let (count, chem, left, right) = self.kernel.well_chem_and_patch_between(a, c);
             if count == 0 && left.s == 0. {
                 continue;
@@ -66,6 +73,7 @@ impl Bulk {
             let (patch, reverse) = if b < j { (left, right) } else { (right, left) };
             links.push(Link {
                 other: j,
+                shift: [0.; 2],
                 energy: if self.hard {
                     0.
                 } else {
@@ -138,6 +146,7 @@ fn replace_links(graph: &mut [Vec<Link>], b: usize, next: Vec<Link>) {
         graph[link.other].push(Link {
             other: b,
             energy: link.energy,
+            shift: link.shift,
             patch: link.reverse.clone(),
             reverse: link.patch.clone(),
         });

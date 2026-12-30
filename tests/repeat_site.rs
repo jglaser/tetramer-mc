@@ -19,6 +19,119 @@ fn build(poses: Vec<Pose>, weight: f64) -> MorphMc {
     build_fixed(poses, weight, fixed)
 }
 
+fn periodic_endpoint() -> serde_json::Value {
+    serde_json::json!({
+        "flags":[], "weights":[0,0,0,0,0,0,0],
+        "endpoint_weights":{"C":[0,0]}, "endpoint_mayer":true, "endpoint_wedge":[0],
+        "endpoint_orientation":[0,0,0,0,0,0,0,0], "interface_weights":vec![vec![1.;4];6],
+        "interface_offset":-20.
+    })
+}
+
+#[test]
+fn spring_refresh_samples_anchored_einstein_molecule() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("spring-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for (name, value) in [
+        ("endpoint", periodic_endpoint()),
+        (
+            "shape",
+            serde_json::json!({"volume":14,"atoms":[{"center":[0,0,0],"radius":1.5}],"atom_names":[["ALA",1,"CA"]]}),
+        ),
+        (
+            "cell",
+            serde_json::json!({"matrix":[[40,0,0],[0,40,0],[0,0,40]],"inverse":[[0.025,0,0],[0,0.025,0],[0,0,0.025]],"poses":[pose(0.),pose(16.)]}),
+        ),
+        (
+            "schedule",
+            serde_json::json!({"springs":[1000.],"refresh":true,"burn":50,"samples":5000}),
+        ),
+    ] {
+        fs::write(dir.join(format!("{name}.json")), value.to_string()).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_crystal-probe"))
+        .arg("thermo")
+        .arg(&dir)
+        .arg(dir.join("schedule.json"))
+        .arg("902")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let frame: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let samples = frame["samples"].as_array().unwrap();
+    let kh = 1000.
+        * samples
+            .iter()
+            .map(|row| row[0].as_f64().unwrap())
+            .sum::<f64>()
+        / samples.len() as f64;
+    // Three free translational and six angular coordinates shared by two bodies.
+    assert!((kh - 2.25).abs() < 0.1, "{kh}");
+}
+
+#[test]
+fn exchange_tracks_shared_atom_incidence_through_periodic_images() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("exchange-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let model = periodic_endpoint();
+    let fields = [1., -2.].map(|w| {
+        let mut field = model.clone();
+        field["interface_field"] = serde_json::json!([w]);
+        field["interface_offset"] = serde_json::json!(-19.5);
+        field
+    });
+    for (name, value) in [
+        (
+            "shape",
+            serde_json::json!({"volume":14,"atoms":[{"center":[0,0,0],"radius":1.5}],"atom_names":[["ALA",1,"CA"]]}),
+        ),
+        ("endpoint", model),
+        ("fields", serde_json::json!(fields)),
+        (
+            "cell",
+            serde_json::json!({"matrix":[[20,0,0],[0,20,0],[0,0,20]],"inverse":[[0.05,0,0],[0,0.05,0],[0,0,0.05]],"poses":[pose(0.),pose(16.5)]}),
+        ),
+        (
+            "schedule",
+            serde_json::json!({"intervals":2,"preparation":2,"rounds":8,"stride":1,"anneal":false}),
+        ),
+    ] {
+        fs::write(dir.join(format!("{name}.json")), value.to_string()).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_crystal-probe"))
+        .arg("exchange")
+        .arg(&dir)
+        .arg(dir.join("schedule.json"))
+        .arg("901")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.lines().count(), 8);
+    for (step, line) in text.lines().enumerate() {
+        let rows: Vec<[f64; 7]> = serde_json::from_str(line).unwrap();
+        assert_eq!(rows.len(), 5);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(&row[1..4], &[-20., -0.5, 2.5]);
+            if step == 1 {
+                assert_eq!(row[0], [1., 0., 3., 2., 4.][i]);
+            }
+        }
+    }
+}
+
 #[test]
 fn joint_cap_partition_counts_overlaps_and_lost_contacts() {
     use std::{fs, process::Command};

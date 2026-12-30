@@ -1119,6 +1119,221 @@ recruitment. These are two directions on one protein, and the
 held-out dilute weight ratios at 1.5 are 1.09 and 1.16, so the
 strongest-field comparison is not perfectly calibrated.
 
+\section{An absolute free-energy screen}
+The relevant test is a sign change of the solid minus disordered
+free energy \emph{when the field is switched on at fixed cohesion}.
+A crossing on increasing cohesion alone would not identify disorder
+as the cause. We start with the same 6IZY P1 candidate for all
+chemistries, $N=45$ and the previous reduced pressure $p$.
+Coordinates are numerical values in angstroms, orientations have
+normalized Haar measure, and common kinetic factors are omitted.
+
+\paragraph{Solid reference.}
+Keep the measured P1 cell fixed and anchor the position of molecule
+one, but not its orientation. Relative to the translated lattice
+restrict centers to radius 3 and orientations to $10^\circ$.
+For hard particles add $kH$ with
+\[
+ H=\tfrac12\sum_i (|\delta x_i|^2+L^2\theta_i^2),\qquad L=20.
+\]
+At $K=10^5$ use the independent Einstein molecule reference
+\[
+ Z_K\simeq {V\over N}(2\pi/K)^{3(N-1)/2}
+ \left[\sqrt{\pi\over2a}\,{1-e^{-1/(2a)}\over\pi}\right]^N,
+ \qquad a=KL^2 .
+\]
+The anchor translation restores $V$ and $(N-1)!$ distinct assignments
+cancel all but $1/N$ of the Gibbs factorial. The angular integral
+uses $(1-\cos\theta)d\theta/\pi$ with the upper limit extended to
+infinity. We neglect tight-spring cap and overlap tails: the reference
+minimum atom separation is 3.75 versus maximum diameter 3.60, and
+the Cartesian standard deviation is 0.0032. Then
+\[
+ g_{\rm s,h}={-\log Z_K+pV\over N}
+  -\int_0^K \langle H/N\rangle_k\,dk .
+\]
+We integrate in $\log(k+0.1)$. This is a restricted fixed-volume
+$F+pV$ estimate, not a minimization over lattice strains or polymorphs.
+
+\paragraph{Disordered reference.}
+Use cubic cells of volume $V>V_{\min}$ set by the minimum-image rule.
+For hard particles define $\Delta_n=p\int_{V_{\min}}^\infty
+ e^{-pV}Z_n(V)\,dV$. Then $\Delta_0=e^{-pV_{\min}}$,
+$\Delta_1/\Delta_0=V_{\min}+1/p$, and
+\[
+ {\Delta_{n+1}\over\Delta_n}=
+ \left\langle {V\over n+1}\Pr(\text{no overlap}\mid X,V)\right\rangle_n .
+\]
+We estimate the ratios separately for $n=1,\ldots,44$ and use
+$g_{\rm f,h}=-\log\Delta_N/N$. This avoids inserting a fully attractive
+molecule into a dense crystal. The cubic ensemble has no explicit
+order restriction; ``fluid'' describes its initialization, not a
+guarantee of equilibrium phase identity.
+
+The hard-reference difference was $19.17\pm0.51$ and, with finer
+quadrature and five times the sampling, $19.03\pm0.11$ per molecule
+($g_{\rm s,h}=6.63$, $g_{\rm f,h}=-12.39$). Errors are 95\% Student
+half-widths over four independent blocks, not systematic uncertainties
+from the basin definition, cell or system size.
+
+\paragraph{Chemistry coupling.}
+At each $(\epsilon,w)$ turn on the full non-hard energy $U$,
+including the contact offset and junctions, by integrating
+$\int_0^1\langle U/N\rangle_\lambda d\lambda$ under $\lambda U$.
+Traverse the same nodes in reverse after a full-strength hold.
+Report both estimates in the hard-to-full sign convention. For
+equilibrated sampling the two must agree \emph{in each phase}, not
+merely after subtraction.
+
+The resulting apparent gaps in $k_BT$ per molecule are below. Each
+entry is increasing / decreasing coupling, averaged over four paths.
+Negative favors the restricted crystal. The two unit fields are
+different chemical realizations, not two points on a temperature axis.
+\[
+\begin{array}{r|rrr}
+ \epsilon & \B & w_1 & w_2\\ \hline
+ -4 & 18.43/17.95 & 18.83/18.21 & 18.41/18.10\\
+  0 & 10.27/9.07  & 10.51/9.58  & 10.05/9.04\\
+  4 & 2.68/2.42   & 3.78/3.44   & 3.72/3.33\\
+  5 & 0.80/1.81   & 2.09/1.85   & 1.59/1.66\\
+  6 & -0.82/{-0.32} & 0.05/0.47  & -0.76/0.69\\
+  8 & -3.84/{-3.24} & -3.44/{-2.96} & -2.91/{-2.77}
+\end{array}
+\]
+The candidate crossing is driven by cohesion and already occurs in
+B1. At $+6$ the paired field-minus-B1 shifts are $+0.87\pm1.18$
+and $+0.06\pm1.46$ on the increasing paths, $+0.80\pm2.45$
+and $+1.01\pm1.50$ on the decreasing paths. None resolves a favorable
+disorder shift. Importantly, at $+5$ and $+6$ the separate solid
+and disordered integrals disagree between directions by 1.93--3.51
+per molecule. Even at $+5$ for field 2, where the two gaps differ
+by only 0.07, the separate discrepancies are 2.92 and 2.99.
+They cancel rather than converge. Finer volume proposals in these
+two rows increased acceptance but did not remove the hysteresis.
+Thus these are search windows, not equilibrium boundaries. The
+previously observed protection at $-4$ coexists with a large estimated
+localization cost. There is no resolved instance here of disorder
+turning an unfavorable crystal into the stable phase.
+
+\section{Switching fields without switching cohesion}
+The previous screen used a single packing chosen under B1. It could
+therefore miss a crystal selected by the field. Conversely, comparing
+only the incremental gain on a new packing would give that packing
+its baseline cost for free. We now cross three previously selected
+6IZY lattices (indices 16, 33 and 20, chosen under B1, field 1 and
+field 2 respectively) with all three chemistries. No new trajectory
+is used to select a packing. At $\epsilon=6$ all boxes contain 60
+molecules. The disordered branch is shared across the three lattices.
+
+For each packing $i$, define $D_w=U_w-U_\B$ including the dilute
+offset difference. Along $U_\lambda=U_\B+\lambda D_w$,
+\[
+ \delta_{iw}=\int_0^1
+  {\langle D_w\rangle_{i,\lambda}-\langle D_w\rangle_{{\rm f},\lambda}
+   \over N}\,d\lambda,\qquad
+ \Delta g_{iw}=\Delta g_{i\B}+\delta_{iw}.
+\]
+This is a path between calibrated endpoints, not a series of
+independently recalibrated intermediate fields. A field-induced
+crossing requires $\min_i\Delta g_{i\B}>0$ and
+$\min_i\Delta g_{iw}<0$ with uncertainty and equilibration controlled.
+Neither a negative $\delta_{iw}$ nor a change in the minimizing index
+is sufficient. This minimum tests only the specified finite panel.
+
+We use 17 replicas, eight intervals from B1 to each field. Neighboring
+Hamiltonians exchange labels. For $x$ on the left and $y$ on the right,
+the log Metropolis ratio is $d(y)-d(x)$ where $d=U_R-U_L$:
+the old energy minus the energy after the swap.
+For a step of width $h$ outward from B1 and $d=hD_w$, the
+equal-sample Bennett estimate $b$ of the dimensionless free energy
+increment solves
+\[
+ \langle(1+e^{d-b})^{-1}\rangle_{\rm left}
+ =\langle(1+e^{b-d})^{-1}\rangle_{\rm right}.
+\]
+We sum increments and check against the trapezoid integral of the
+mean derivative. For each of two seeds per history, prepare for 120
+sweeps either at full B1 from the intact lattice or by hard relaxation
+followed by a ramp to the assigned Hamiltonian. Fluid starts use random
+fill. Exchange after each sweep for 450 rounds and discard the first
+150. The following entries are conditional estimates of $\delta_{iw}$
+for direct / ramped preparations in $k_BT$ per molecule:
+\[
+\begin{array}{c|rr|rr}
+ &\multicolumn{2}{c|}{\Delta g_{i\B}\ \text{(coupling)}}&
+ \multicolumn{2}{c}{\delta_{iw}\ \text{(exchange)}}\\
+ i&\text{up}&\text{down}&w_1&w_2\\ \hline
+16&-0.63&-0.01&-1.61/+0.25&+0.40/+0.08\\
+33&+0.24&+0.72&-1.77/+0.17&+1.06/+0.46\\
+20&+4.80&+4.04&-0.33/+0.28&-3.47/{-0.67}
+\end{array}
+\]
+The first two columns use fresh 60-body hard references and separate
+increasing and decreasing B1 integrations. Their solid loops miss
+closure by 2.39, 2.54 and 3.77; the shared fluid loop misses by 3.02.
+Consequently these columns cannot be used as precise zero points.
+Even the largest apparent gain, field 2 on packing 20, is smaller
+than either estimate of its B1 penalty. Its direct and ramped shifts
+are $-3.465\pm0.002$ and $-0.665\pm0.295$. For field 1 on packing 33
+the sign changes: $-1.766\pm0.061$ and $+0.167\pm0.408$.
+These are nominal 95\% Student intervals with only one degree of
+freedom per history. They measure repeatability within a preparation,
+not uncertainty about the equilibrium value.
+
+The more important failure is visible without any absolute reference.
+Bennett and derivative integration agree to within 0.003 on each
+trajectory's solid minus fluid shift, yet the two preparations can
+disagree by 2.8. Intact starts retain mean coordination 6 on all
+three lattices; the corresponding ramped means are 5.10, 4.96 and
+4.01. Only the two direct packing-20 ladders complete any full
+end-to-end returns after burn-in (14 and 11). Those returns occur
+within an almost intact lattice. Local overlap and label diffusion
+are distinct from structural equilibration. We therefore keep the
+histories separate rather than treating them as exchangeable samples.
+
+\paragraph{An independent solid cycle.}
+Let $H$ denote the total spring observable so that the restraint
+energy is $KH$. Instead of releasing hard molecules first, turn on
+chemistry while tightly pinned, then release at full chemistry:
+\[
+ g_{\rm s}={-\log Z_{K_{\max}}+pV\over N}+
+ \int_0^1\langle U/N\rangle_{K_{\max},\lambda}\,d\lambda
+ -\int_0^{K_{\max}}\langle H/N\rangle_{K,1}\,dK .
+\]
+Use six coupling nodes and 24 log-spring nodes, hold twice at zero
+spring, then retrace the path. Each window has 20 burn and 40
+measurement sweeps. The two estimates share a trajectory; we use
+four independent seeds for paired differences. With local moves the
+release minus retightening discrepancy ranges from 36.49 to 50.69
+across the nine combinations. This discrepancy involves no fluid
+reference. In particular, field 2 minus B1 on packing 20 gives
+$-4.01\pm0.98$ on release and $+4.88\pm18.79$ on retightening.
+
+To test whether local moves simply lag the changing spring width,
+for $K\geq0.25$ replace half of them by independent spring proposals.
+Draw Gaussian displacements of width $K^{-1/2}$ (except for the
+anchored position) and rotation vectors of width $K^{-1/2}/20$.
+For angle $\theta$ retain a proposal with probability
+$[\sin(\theta/2)/(\theta/2)]^2$ to account for Haar measure.
+Reject cap violations and overlaps. For these moves the spring
+factor cancels against the proposal ratio exactly, leaving only the
+chemistry term in the Metropolis test.
+
+Repeating the same 36 paths improves the first tight window:
+$K\langle H/N\rangle$ rises from 2.23--2.33 to 2.95--2.97
+(means by packing over fields and seeds), close to the independent
+limit $(6N-3)/(2N)=2.975$. Nevertheless, at $K=64.14$ the refreshed
+release and return means are 2.11--2.37 and 11.48--13.22.
+The integrated discrepancies remain 24.06--42.80 across the panel;
+all nine paired 95\% intervals exclude zero. On packing 20 the
+refreshed field 2 minus B1 solid shift is $-2.89\pm0.73$ on release
+but $+2.11\pm6.24$ on return. Thus the tight reference can relax
+while the intermediate, interacting solid retains its preparation.
+The discrepancy does not establish an equilibrium field preference,
+a phase crossing or reentrance. The next sampling target is the
+joint distribution of displacement and contact coordination at
+intermediate restraint, not a finer grid of cohesion offsets.
+
 \section{Formal scope}
 \raggedright
 The file \texttt{ReversibleSampling/Quenched.lean} contains thirty

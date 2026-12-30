@@ -29,6 +29,53 @@ fn periodic_endpoint() -> serde_json::Value {
 }
 
 #[test]
+fn cut_volume_preserves_dilute_isobaric_measure() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("cut-volume-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for (name, value) in [
+        ("endpoint", periodic_endpoint()),
+        (
+            "shape",
+            serde_json::json!({"volume":14,"atoms":[{"center":[0,0,0],"radius":1.5}],"atom_names":[["ALA",1,"CA"]]}),
+        ),
+        (
+            "cell",
+            serde_json::json!({"matrix":[[40,0,0],[0,40,0],[0,0,40]],"inverse":[[0.025,0,0],[0,0.025,0],[0,0,0.025]],"poses":[pose(0.)]}),
+        ),
+        (
+            "schedule",
+            serde_json::json!({"count":4,"pressure":1e-7,"insertions":1,"cut_volume":true,"fine_volume":true,"burn":1000,"samples":50000}),
+        ),
+    ] {
+        fs::write(dir.join(format!("{name}.json")), value.to_string()).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_crystal-probe"))
+        .arg("thermo")
+        .arg(&dir)
+        .arg(dir.join("schedule.json"))
+        .arg("903")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let frame: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let samples = frame["samples"].as_array().unwrap();
+    // In the dilute limit pV is Gamma(N + 1, 1), not Gamma(1, 1).
+    let pv = 4e-7
+        * samples
+            .iter()
+            .map(|row| row[1].as_f64().unwrap())
+            .sum::<f64>()
+        / samples.len() as f64;
+    assert!((pv - 5.).abs() < 0.5, "{pv}");
+}
+
+#[test]
 fn spring_refresh_samples_anchored_einstein_molecule() {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!("spring-{}", std::process::id()));

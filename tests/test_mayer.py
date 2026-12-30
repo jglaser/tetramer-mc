@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -27,6 +28,8 @@ import phase_screen as phase  # noqa: E402
 import phase_competition as competition_phase  # noqa: E402
 import phase_free_energy as thermo  # noqa: E402
 import field_exchange as exchange  # noqa: E402
+import field_crossing as crossing  # noqa: E402
+from crossing_summary import low_table  # noqa: E402
 from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
 from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
@@ -53,6 +56,25 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_pressure_changes_winner_and_invalidates_old_release(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "P").mkdir()
+            rows = []
+            for i, (volume, f) in enumerate([(4e6, -2), (1e6, -1)]):
+                cell = dict(matrix=np.diag([volume, 1, 1]).tolist(), poses=[{}, {}])
+                (out / "P" / f"cell-{i}.json").write_text(json.dumps(cell))
+                rows.append(dict(pid="P", pack=i, ham="B1", g=[f], n=2))
+            (out / "rank.jsonl").write_text("\n".join(map(json.dumps, rows)))
+            self.assertAlmostEqual(
+                crossing.solid_g(out, rows[1]), -1 + crossing.PRESSURE * 5e5
+            )
+            win = crossing.winners(SimpleNamespace(out=out))
+            self.assertEqual(win["P", "B1"], 1)
+            (out / "low.jsonl").write_text(json.dumps(rows[0]))
+            with self.assertRaisesRegex(ValueError, "stale"):
+                low_table(out, win)
+
     def test_bennett_two_state_free_energy(self):
         # State weights (1,1) become (1,3), so Z1/Z0=2.
         work = -np.log([1, 3])

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from field_crossing import LOW, MODELS, rows, winners
+from field_crossing import LOW, MODELS, rows, solid_g, winners
 from packing_scaling import interval
 from quenched import load
 
@@ -15,14 +15,20 @@ class Args:
     pass
 
 
-def low_table(out):
+def low_table(out, win):
     h, t = {}, np.log(LOW)
     for r in rows(out / "low.jsonl"):
-        h.setdefault((r["pid"], r["ham"], r["seed"]), np.zeros((2, len(LOW))))[
-            int(r["displaced"]), r["j"]
-        ] = np.mean(r["h"])
+        if r["pack"] != win[r["pid"], r["ham"]]:
+            raise ValueError("stale low-K packing: rerun low after pressure ranking")
+        v = h.setdefault((r["pid"], r["ham"], r["seed"]), np.full((2, len(LOW)), np.nan))
+        i, j = int(r["displaced"]), r["j"]
+        if np.isfinite(v[i, j]):
+            raise ValueError("duplicate low-K window")
+        v[i, j] = np.mean(r["h"])
     table = {}
     for (p, m, _), v in h.items():
+        if not np.isfinite(v).all():
+            raise ValueError("incomplete low-K path")
         # -int_0^KSTOP <H> dK for one replica: [perfect start, loosened start].
         table.setdefault((p, m), []).append(
             [-np.trapezoid(x * LOW, t) - x[0] * LOW[0] for x in v]
@@ -39,10 +45,10 @@ def main():
     ids = sorted({p for p, _ in win})
     g = {}
     for r in rows(out / f"{source}.jsonl"):
-        g.setdefault((r["pid"], r["pack"], r["ham"]), []).append(np.mean(r["g"]))
+        g.setdefault((r["pid"], r["pack"], r["ham"]), []).append(solid_g(out, r))
     se = {k: np.std(v, ddof=1) / len(v) ** 0.5 for k, v in g.items()}
     g = {k: np.mean(v) for k, v in g.items()}
-    low = low_table(out)
+    low = low_table(out, win)
     comp = load(out / "competitor.json")
     table = {}
     for p in ids:
@@ -65,7 +71,7 @@ def main():
             fixed=[own["B1"] - g[p, win[p, "B1"], m] for m in MODELS[1:]],
             wrong=[own["B1"] - g[p, win[p, MODELS[2 - i]], m] for i, m in enumerate(MODELS[1:])],
             cost=[g[p, win[p, m], "B1"] - own["B1"] for m in MODELS[1:]],
-            low={m: np.asarray(low.get((p, m), [np.nan, np.nan])).tolist() for m in MODELS},
+            low={m: low[p, m].tolist() for m in MODELS},
             fluid=fluid,
             fluid_shift=[
                 [fluid[m][d] - fluid["B1"][d] for d in (0, 1)] for m in MODELS[1:]
@@ -107,17 +113,28 @@ def main():
         proteins=table,
     )
     for relaxed, name in ((None, "K40 bound"), (0, "perfect start"), (1, "loosened start")):
+        both = np.ones((len(ids), len(MODELS) - 1), dtype=bool)
         for b, branch in enumerate(("fluid up", "fluid down")):
             x = gaps(relaxed, b)
+            crosses = (x[:, :1] > 0) & (x[:, 1:] < 0)
+            both &= crosses
             result["gap"][f"{name} / {branch}"] = dict(
                 mean=x.mean(0).tolist(),
+                B1=interval(x[:, 0]),
+                field=interval(x[:, 1:].mean(1)),
+                improvement=interval(x[:, 0] - x[:, 1:].mean(1)),
                 B1_positive=int((x[:, 0] > 0).sum()),
                 field_negative=int((x[:, 1:] < 0).sum()),
-                crossings=int(((x[:, :1] > 0) & (x[:, 1:] < 0)).sum()),
+                crossings=int(crosses.sum()),
             )
-    (out / f"crossing-{source}.json").write_text(json.dumps(result, indent=1))
+        result.setdefault("both_paths", {})[name] = [
+            [ids[i], MODELS[j + 1]] for i, j in zip(*np.nonzero(both), strict=True)
+        ]
+    (out / f"crossing-{source}.json").write_text(json.dumps(result, indent=1, allow_nan=False))
     for k, v in result.items():
-        if k not in ("proteins", "gap"):
+        if k == "both_paths":
+            print(k, {a: len(b) for a, b in v.items()})
+        elif k not in ("proteins", "gap"):
             print(k, json.dumps(v) if not isinstance(v, dict) else {a: np.round(b, 2).tolist() for a, b in v.items()})
     for k, v in result["gap"].items():
         print("gap", k, np.round(v["mean"], 2), "B1>0:", v["B1_positive"], "/12  field<0:", v["field_negative"], "/24  crossings:", v["crossings"], "/24")

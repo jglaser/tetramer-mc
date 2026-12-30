@@ -80,9 +80,12 @@ def distinct(order, quats, count, degrees=8.0):
 
 def window(binary, folder, name, schedule, seed):
     path = folder / f"{name}.json"
-    path.write_text(json.dumps(schedule))
     out = path.with_suffix(".jsonl")
-    if not out.exists():
+    if out.exists():
+        if load(path) != schedule:
+            raise ValueError(f"cached schedule differs: {path}")
+    else:
+        path.write_text(json.dumps(schedule))
         tmp = path.with_suffix(".tmp")
         if os.environ.get("CRYSTAL_MODAL"):
             from modal_probe import submit
@@ -224,13 +227,22 @@ def rows(path):
     return [json.loads(x) for x in path.read_text().splitlines()]
 
 
+def solid_g(out, row):
+    """Raw rank/final g stores F/N. Apply cell-specific pressure work exactly once."""
+    cell = load(out / row["pid"] / f"cell-{row['pack']}.json")
+    if len(cell["poses"]) != row["n"]:
+        raise ValueError("solid molecule count mismatch")
+    return np.mean(row["g"]) + PRESSURE * np.linalg.det(cell["matrix"]) / row["n"]
+
+
 def winners(args):
     best = {}
     for r in rows(args.out / "rank.jsonl"):
         key = r["pid"], r["ham"]
-        if key not in best or r["g"][0] < best[key]["g"][0]:
-            best[key] = r
-    return {k: r["pack"] for k, r in best.items()}
+        g = solid_g(args.out, r)
+        if key not in best or g < best[key][0]:
+            best[key] = g, r["pack"]
+    return {k: r[1] for k, r in best.items()}
 
 
 def main():

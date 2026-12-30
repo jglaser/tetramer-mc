@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from field_crossing import EPS, MODELS, PRESSURE, reach, rows, window
+from field_crossing import EPS, MODELS, PRESSURE, reach, window
 from packing_scaling import bank
 from quenched import load
 
@@ -34,6 +34,7 @@ def couple(args, pid, ham, seed):
     f = window(
         args.bin, args.out / pid / f"fluid-{ham}", f"couple-{seed}",
         dict(coupling=path, count=args.n, pressure=PRESSURE, fine_volume=True,
+             **({"cut_volume": True} if args.cut_volume else {}),
              burn=args.samples // 2, samples=args.samples),
         seed,
     )
@@ -72,6 +73,7 @@ def main():
     ap.add_argument("--samples", type=int, default=300)
     ap.add_argument("--seeds", type=int, nargs="+", default=[41, 42])
     ap.add_argument("--ids", nargs="+")
+    ap.add_argument("--cut-volume", action="store_true")
     args = ap.parse_args()
     ids = args.ids or load(args.mc / "replica-entropy-1/summary.json")["ids"]
     for p in ids:

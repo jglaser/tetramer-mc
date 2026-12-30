@@ -16,6 +16,8 @@ struct Schedule {
     #[serde(default)]
     fine_volume: bool,
     #[serde(default)]
+    cut_volume: bool,
+    #[serde(default)]
     refresh: bool,
 }
 
@@ -82,7 +84,10 @@ fn resize(
     rng: &mut StdRng,
 ) {
     let v = volume(b.cell.matrix);
-    let width: f64 = if s.fine_volume {
+    let cut = s.cut_volume && rng.random_bool(0.5);
+    let width: f64 = if cut {
+        0.15
+    } else if s.fine_volume {
         [0.0003, 0.003, 0.03, 0.25][rng.random_range(0..4)]
     } else if rng.random::<bool>() {
         0.03
@@ -96,12 +101,29 @@ fn resize(
     let old = b.cell.clone();
     b.cell.matrix = cube(w);
     b.cell.inverse = inverse(b.cell.matrix);
-    for p in &mut b.cell.poses {
-        p.position = scale(p.position, (w / v).cbrt());
+    if cut {
+        // Keep Cartesian offsets from a random fractional origin. The inverse
+        // uses the same origin; reject if any offset would wrap in the new box.
+        let origin: Vec3 = std::array::from_fn(|_| rng.random());
+        let (l, next) = (old.matrix[0][0], b.cell.matrix[0][0]);
+        for p in &mut b.cell.poses {
+            let dx = sub(p.position, scale(origin, l)).map(|x| x - l * (x / l).round());
+            if dx.iter().any(|x| x.abs() >= next / 2.) {
+                b.cell = old;
+                return;
+            }
+            p.position = add(scale(origin, next), dx);
+        }
+    } else {
+        for p in &mut b.cell.poses {
+            p.position = scale(p.position, (w / v).cbrt());
+        }
     }
     if let Some((g, e)) = rebuild(b) {
+        // A cut has unit Cartesian Jacobian. Both proposals are symmetric in log V.
+        let scaled = if cut { 0 } else { graph.len() };
         if accept_log_ratio(
-            log_cell_ratio(graph.len(), s.pressure.unwrap(), v, w, beta * (e - *u)),
+            log_cell_ratio(scaled, s.pressure.unwrap(), v, w, beta * (e - *u)),
             rng,
         ) {
             *graph = g;

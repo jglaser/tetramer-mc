@@ -90,7 +90,8 @@ Thus the short-run 6IZY f0 crossing does not survive both longer paths.
   sweeps; ordered starts do not demonstrate equilibration across basins.
 - Fixed cells, 27-100 molecules, 32-molecule fluid, orthorhombic P1 only, one
   cohesion and one amplitude. No nucleation or growth test.
-- Sequential release/retighten cycles on the same fresh seeds give a net gain of
+- In the original panel before pressure reranking, sequential release/retighten
+  cycles on the same fresh seeds give a net gain of
   2.54 +- 1.30 (22 of 24 positive) and agree with the warm-started windows over
   all 108 cases (difference -0.17, sd 0.88, correlation 0.98). They are
   noisier: 17 of 108 cycle loops exceed 1 and the largest is 14.9.

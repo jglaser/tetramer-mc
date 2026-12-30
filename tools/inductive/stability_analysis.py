@@ -24,7 +24,7 @@ def relative(poses, edges, cell=None):
     inv = r[i].transpose(0, 2, 1)
     dx = x[j] - x[i]
     if cell is not None:
-        dx -= np.rint(dx @ np.array(cell["inverse"]).T) @ np.array(cell["matrix"]).T
+        dx = dx - np.rint(dx @ np.array(cell["inverse"]).T) @ np.array(cell["matrix"]).T
     return (inv @ dx[..., None])[..., 0], (inv @ r[j]).reshape(-1, 9)
 
 

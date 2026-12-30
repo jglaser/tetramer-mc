@@ -14,7 +14,7 @@ from scipy.spatial import cKDTree
 from stability_analysis import graph, matches, relative, templates
 
 
-def network(poses, edges):
+def network(poses, edges, cell=None):
     """Keep contacts that recur in either direction in their own aggregate."""
     n, m = len(poses), len(edges)
     i, j = np.asarray(edges, dtype=int).reshape(-1, 2).T
@@ -22,7 +22,7 @@ def network(poses, edges):
     _, labels = connected_components(adj, directed=False)
     result = dict(aggregate=int(np.bincount(labels).max()), contacts=m)
     directed = np.column_stack((np.r_[i, j], np.r_[j, i]))
-    x, r = relative(poses, directed)
+    x, r = relative(poses, directed, cell)
     a, b = cKDTree(x).query_pairs(4, output_type="ndarray").T
     dist = np.linalg.norm(x[a] - x[b], axis=1)
     trace = (r[a] * r[b]).sum(axis=1)

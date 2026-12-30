@@ -30,6 +30,8 @@ import ReversibleSampling
 #print axioms ReversibleSampling.Quenched.redistribution_nonneg
 #print axioms ReversibleSampling.Quenched.observed_loop
 #print axioms ReversibleSampling.Quenched.repeated_plaquette
+#print axioms ReversibleSampling.Quenched.pressure_ratio
+#print axioms ReversibleSampling.Quenched.insertion_ratio
 
 #print axioms ReversibleSampling.RepeatDock.kernel_swap
 #print axioms ReversibleSampling.RepeatDock.score_swap

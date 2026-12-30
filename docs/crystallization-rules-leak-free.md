@@ -3040,3 +3040,132 @@ per molecule (RMS 0.054). This overlap diagnostic does not account
 for SMC genealogy. At sigma 0.25 the measured one-loop change +0.0144
 agrees with the predicted +0.0143. No discovery runs used these
 additional fields, so this does not supersede the field-adapted test.
+
+### Periodic release and fluid controls
+
+With `mc=/vast/xvg/crystal-inductive/mc`, after `reselection-1` and
+`replica-entropy-1`, build `cargo build --release --bin crystal-probe`.
+Use new output directories for generation; analysis reads existing runs.
+
+```bash
+phase() { python tools/inductive/phase_screen.py "$mc" target/release "$mc/$1" "${@:2}"; }
+phase phase-screen-1
+phase phase-hard-1 --hard
+phase phase-weak-1 --ids 6IZY --eps -6 -4
+phase phase-replication-1 --ids 6IZY --starts slab --eps -4 --seeds {521..528}
+phase phase-match-1 --ids 6IZY --starts slab --models zero \
+  --eps -3.6773238048368504 -4.52730433930466 --seeds {521..528}
+for run in screen hard weak replication match; do phase "phase-$run-1" --analyze; done
+```
+
+The main design crosses three proteins, bulk/fluid/slab, three offsets
+(-2, 0, +2 in kBT, positive favors contact), B1 and two calibrated
+fields, and seeds 511-513. All arms use hard exclusion, no solvation,
+no explicit repeat energy and no restraints. Hard-only retains the
+geometric contact diagnostic. Starts use the B1 winner, not a native
+structure or a winner chosen separately for each field. The slab has
+twice the bulk box length along z, with extra molecules at a nominal
+2.8 mM in the added volume. This is a closed box, not a reservoir.
+The other starts allow volume, aspect and shear changes at the ideal
+reference pressure. Uniform jumps aid exchange but are not physical time.
+
+`results.json` contains observables every 25 sweeps through 500 and
+second-half insertion statistics. `summary.json` gives endpoint means
+and Student half-widths over seeds within each arm. For the manuscript
+contrast, average the two fields, subtract B1 on paired starts, average
+seeds, then use the three protein means as independent units. At zero
+offset the changes in bulk/slab retention are -0.50 +/- 4.24 and
+-0.31 +/- 6.84 percentage points (95%). B1 minus hard is +96.66
++/- 2.12 and +92.61 +/- 9.07 points. The latter intervals are descriptive,
+not clipped to physical bounds. No registered slab recruitment was seen
+in 81 main trajectories. The bulk accepted cell changes but no uniform
+relocations in the main screen; strong initial-condition dependence
+precludes a coexistence or spontaneous crystallization claim.
+
+The exploratory weak scan put 6IZY near loss of register at -4. On fresh
+seeds 521-528, B1 retained 45.1%, field 1 72.6%, field 2 35.3%. Paired
+differences vs B1 were +27.5 [18.7, 36.3] and -9.8 [-17.7, -1.9] points.
+For the matched controls, run `crystal-probe phase DIR 521 0` without
+`--fill` on each -4 slab input. Bare energies for B1 and fields 1 and 2
+are -10.05738, -50.71458, +56.38296. Match each field with B1 at
+`-4 + (E_B1 - E_field)/126`; these offsets match only the initial bare
+slab, not dilute binding. Solution poses were identical across the five
+arms for each seed. Subtract matched B1 endpoint retention within seed
+and use mean +/- 2.3646 SD/sqrt(8): +14.8 [5.6, 23.9] and +15.9
+[11.2, 20.5] points. Seed 524 showed transient single registered contacts
+in field 2 and in the stronger B1 control, none at 500 sweeps. This is
+conditional survival, not evidence of net growth or preference over an
+equally cohesive disordered aggregate.
+
+### 6IZY: disordered competitor and cohesion–disorder scan
+
+```bash
+compete() { python tools/inductive/phase_competition.py "$mc" target/release "$mc/$1" "${@:2}"; }
+compete phase-competition-2
+compete phase-competition-2 --release --jobs 32
+compete phase-random-2 --random-start
+compete phase-random-2 --release --jobs 32
+phase phase-map-1 --ids 6IZY --starts slab --eps -5 -4 -3 \
+  --models zero 1-0.5 1-1.0 1-1.5 2-0.5 2-1.0 2-1.5 --seeds {531..538} --jobs 40
+phase phase-map-1 --analyze
+compete phase-map-1 --scan
+```
+
+The fixed box contains 45 slab and 19 initially unbound or randomly
+placed molecules. Random sequential placement of all 64 failed at
+this density. Instead, melt each filled slab for 2,000 hard sweeps
+then assemble for 1,000 B1 sweeps at +2. Use seeds 531-538 for fill
+and melt, seed +1000 for assembly and seed +2000 for all releases
+in a pair. Compare the fraction of **all** starting contacts still
+present in their original relative pose at sweep 500, not similarity
+of the aggregate to a crystal. This includes solution contacts in the
+slab box, unlike the earlier bare-slab analysis.
+
+`equal_energy` is a paired difference of differences. For each field
+at -4 use its full initial slab energy as the target for slab B1,
+aggregate field and aggregate B1. For each control with M contacts
+set epsilon to `-4 + (E(-4) - target)/M` and verify its initial energy.
+Subtract matched B1 retention from field retention, then subtract
+the aggregate contrast from the slab contrast within each seed.
+`within_start` instead targets each start's own field energy at -4;
+`common_offset` holds epsilon at -4 for all arms without energy matching.
+Matching initial energy changes the Hamiltonian and cannot by itself
+test thermodynamic preference under a single Hamiltonian.
+
+The melt-derived aggregate has no strict repeated interfaces but
+retains some positional memory. `--random-start` avoids that ancestry:
+place 48 molecules in an empty box, then insert batches of four below
+60 and single molecules thereafter, with 200 hard sweeps per successful
+stage and 300 relaxation sweeps on a jammed attempt. After ten stages
+switch to single insertions and 25 sweeps per stage until 64. Assemble and
+release as above. The two comparisons reuse the same slab trajectories;
+they are sensitivity checks, not 16 independent pairs.
+
+The largest connected component initially contains 63-64 molecules
+after melt and 64 after random packing. Neither aggregate preparation
+has strict repeats. Mean normalized Bragg intensity at the slab modes
+is 0.164 and 0.016 respectively. The largest absolute energy mismatch
+across the four matched arms was below 2e-13 kBT. Endpoint estimates
+below are in percentage points with paired 95% Student intervals over
+eight seeds, without multiplicity correction.
+
+| Contrast | Field 1 | Field 2 |
+| --- | ---: | ---: |
+| Slab gain over matched B1 | 17.6 [6.8, 28.4] | 13.5 [0.5, 26.6] |
+| Slab minus melt aggregate gain, equal energy | 15.8 [4.9, 26.7] | 13.5 [0.5, 26.6] |
+| Slab minus random aggregate gain, equal energy | 16.3 [6.2, 26.4] | 13.4 [0.4, 26.5] |
+| Slab minus random aggregate gain, common offset | 23.8 [17.3, 30.3] | -13.1 [-22.8, -3.5] |
+
+`time_course.json` shows why this is not a periodicity test in isolation:
+at 100 sweeps the equal-energy random contrasts are +2.9 [-4.0, 9.7]
+and +5.6 [-2.2, 13.4]. By 500 sweeps the random aggregates retain
+0-1.5% of original contacts, leaving little room to discriminate.
+The crystal also starts with more contacts (126-129 vs 95-106).
+
+The 168-run slab scan uses the original filled-slab convention and
+the calibrated fields from `replica-entropy-1`. `scan.json` reports
+paired Student intervals across seeds. See the kinetic map in
+`quenched-chemistry.tex`: retention increases with cohesion in every
+column, but neither field shows a resolved intermediate maximum along
+the disorder axis. A maximum of fixed-packing Boltzmann weight need
+not indicate an equilibrium phase crossing.

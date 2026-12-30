@@ -23,6 +23,8 @@ import reselection  # noqa: E402
 import cycle_selection as cycles  # noqa: E402
 import cycle_replication as replication  # noqa: E402
 import contact_response as response  # noqa: E402
+import phase_screen as phase  # noqa: E402
+import phase_competition as competition_phase  # noqa: E402
 from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
 from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
@@ -49,6 +51,54 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_energy_matched_contrast_pairs_before_estimating_uncertainty(self):
+        seeds = [1, 2, 3]
+        rows = []
+        for seed in seeds:
+            for start in ("slab", "aggregate"):
+                for arm in (
+                    "zero",
+                    "1-1.0",
+                    "2-1.0",
+                    "match-1-1.0",
+                    "match-2-1.0",
+                    "equal-1-1.0",
+                    "equal-2-1.0",
+                    "equal-zero-1-1.0",
+                    "equal-zero-2-1.0",
+                ):
+                    value = seed / 10
+                    if arm == "1-1.0":
+                        value += 0.25 if start == "slab" else 0.1
+                    if arm == "equal-1-1.0":
+                        value += 0.4
+                    rows.append(
+                        dict(start=start, seed=seed, arm=arm, retention=[1, value])
+                    )
+        stats = competition_phase.contrasts(rows, seeds)["1-1.0"]
+        self.assertAlmostEqual(stats["within_start"]["mean"], 0.15)
+        self.assertAlmostEqual(stats["equal_energy"]["mean"], -0.15)
+        self.assertAlmostEqual(stats["equal_energy"]["half95"], 0)
+
+    def test_widom_counts_failed_insertions_and_weights_by_volume(self):
+        failed = dict(matrix=np.eye(3), poses=[{}], trials=2, costs=[])
+        self.assertIsNone(phase.widom([failed])["mu"])
+        success = dict(failed, matrix=np.diag([2, 2, 2]), costs=[np.log(2)])
+        result = phase.widom([failed, success])
+        self.assertAlmostEqual(result["mu"], np.log(2))
+        self.assertAlmostEqual(result["ess"], 1)
+
+    def test_repeated_contacts_across_tilted_boundary(self):
+        h = np.array([[40, 8, 0], [0, 30, 0], [0, 0, 30]])
+        cell = dict(matrix=h, inverse=np.linalg.inv(h))
+        poses = [
+            dict(position=x, orientation=[1, 0, 0, 0])
+            for x in ([8, 25, 0], [0, 0, 0], [0, 5, 0])
+        ]
+        edges = [(0, 1), (1, 2)]
+        self.assertEqual(network(poses, edges)["strict"]["largest"], 1)
+        self.assertEqual(network(poses, edges, cell)["strict"]["largest"], 3)
+
     def test_calibrated_trace_matches_finite_difference_of_log_partition(self):
         # Two disjoint edges fluctuate together; the middle edge shares one site with each.
         particles = [[], [(0, 1, [0, 0, 1, 0]), (2, 3, [0, 0, 1, 0]), (1, 2, [1, 1])]]

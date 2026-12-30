@@ -270,4 +270,29 @@ theorem repeated_plaquette {G : Type*} [Group G] (g h : G) :
     g * h * g⁻¹ * h⁻¹ = 1 ↔ g * h = h * g := by
   rw [mul_inv_eq_one, mul_inv_eq_iff_eq_mul]
 
+-- N center-of-mass Jacobians and dV = V d(log V); orientations stay rigid.
+theorem pressure_ratio (n : ℕ) (p v w u u' : ℝ) (hv : 0 < v) (hw : 0 < w) :
+    Real.log (w ^ (n + 1) * Real.exp (-u' - p * w) /
+              (v ^ (n + 1) * Real.exp (-u - p * v))) =
+      u - u' - p * (w - v) + ((n : ℝ) + 1) * Real.log (w / v) := by
+  rw [Real.log_div (mul_pos (pow_pos hw _) (Real.exp_pos _)).ne'
+        (mul_pos (pow_pos hv _) (Real.exp_pos _)).ne',
+      Real.log_mul (pow_pos hw _).ne' (Real.exp_pos _).ne',
+      Real.log_mul (pow_pos hv _).ne' (Real.exp_pos _).ne',
+      Real.log_pow, Real.log_pow, Real.log_exp, Real.log_exp,
+      Real.log_div hw.ne' hv.ne', Nat.cast_add, Nat.cast_one]
+  ring
+
+-- Finite quadrature form: q includes the insertion pose measure, and the
+-- trial Boltzmann factor a is zero on overlaps, not conditioned on success.
+theorem insertion_ratio (b v : X → ℝ) (q a : X → D → ℝ) (n : ℕ)
+    (hz : (∑ x, b x) ≠ 0) :
+    (∑ x, (b x / ∑ y, b y) * (v x / ((n : ℝ) + 1)) *
+      ∑ d, q x d * a x d) =
+    (∑ x, b x * (v x / ((n : ℝ) + 1)) * ∑ d, q x d * a x d) / ∑ y, b y := by
+  apply (eq_div_iff hz).mpr
+  rw [Finset.sum_mul]
+  refine Finset.sum_congr rfl fun x _ => ?_
+  rw [mul_right_comm, mul_right_comm (b x / _), div_mul_cancel₀ _ hz]
+
 end ReversibleSampling.Quenched

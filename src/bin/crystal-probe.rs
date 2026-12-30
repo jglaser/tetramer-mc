@@ -45,6 +45,23 @@ enum Probe {
         seed: u64,
         sweeps: usize,
     },
+    /// Periodic phase diagnostic: local moves and relocation, optional variable cell.
+    Phase {
+        dir: PathBuf,
+        seed: u64,
+        sweeps: usize,
+        /// Reduced pressure in inverse cubic Angstroms. Omit for constant volume.
+        #[arg(long)]
+        pressure: Option<f64>,
+        /// Uniformly place extra nonoverlapping molecules before release.
+        #[arg(long, default_value_t = 0)]
+        fill: usize,
+        #[arg(long, default_value_t = 0)]
+        insertions: usize,
+        /// Retain only hard exclusion, still measuring the contact graph.
+        #[arg(long)]
+        hard: bool,
+    },
     /// List all atomic contacts below 4 A in each trajectory frame.
     Contacts {
         shape: PathBuf,
@@ -88,6 +105,17 @@ fn main() -> Result<()> {
             seed,
             sweeps,
         } => tetramer_mc::morph_mc::periodic_crystal::run(&dir, &arm, seed, sweeps),
+        Probe::Phase {
+            dir,
+            seed,
+            sweeps,
+            pressure,
+            fill,
+            insertions,
+            hard,
+        } => tetramer_mc::morph_mc::periodic_crystal::phase::run(
+            &dir, seed, sweeps, pressure, fill, insertions, hard,
+        ),
         Probe::Contacts {
             shape,
             trajectories,

@@ -946,6 +946,179 @@ completeness of the libraries. In particular, the disordered competitors
 have not adapted to these new directions. A susceptibility of a
 fixed library need not persist when new competitors can be discovered.
 
+\section{Does a periodic crystal survive release?}
+We now remove the basin restriction. For 6IZY, 4QHW and 4ABL we tile
+the universal model's selected P1 packing (45, 80 and 48 molecules),
+start a separate disordered fluid, and expose two faces of a slab
+to solution in a fixed doubled box. The lattice is an initial condition,
+not an energy term. Each sweep attempts $N$ random single-body moves
+(10\% uniform relocations). Bulk and fluid also attempt one cell change
+at $\beta p=1.6862\times10^{-6}\,\mathring{\mathrm{A}}^{-3}$, an ideal reference
+pressure, not a measured solution activity.
+
+For a triangular cell propose symmetrically in log diagonal lengths
+and reduced tilts. With flat volume, log aspect ratios and reduced
+tilts, the log acceptance ratio is
+\[
+ -\Delta(\beta H)-\beta p\Delta V+(N+1)\log(V'/V).
+\]
+There are $N$ fractional position Jacobians and one from $dV=V\,d\log V$.
+Rigid orientations are unchanged. We reject overlaps and cells with
+insufficient perpendicular heights for unique interactions.
+
+At 500 sweeps we count the fraction of original edges still contacting
+within $4\,\mathring{\mathrm{A}}$ and $25^\circ$ of the original relative pose.
+At zero additional cohesion, hard exclusion retains 0.0\% in bulk and
+0.1\% in slabs, versus 96.7\% and 92.7\% for universal B1. The mean of
+two calibrated frozen fields minus B1 is $-0.5$ percentage points
+in bulk (95\% interval $[-4.7,3.7]$) and $-0.3$ in slabs
+($[-7.1,6.5]$). These are paired Student intervals over three proteins
+after averaging three seeds, conditional on these fields and packings.
+Hard bulk retains substantial positional order (mean normalized
+Bragg intensity 0.72) even after losing contact register. Neither
+this intensity nor contact survival alone diagnoses a phase.
+
+Across the main screen ($\epsilon=-2,0,2$ subtracted per contact),
+no saved slab frame shows a solution molecule in register with the
+seed. All 81 fluid endpoints lack even a pair of recurring interfaces
+in the same aggregate at $2\,\mathring{\mathrm{A}}$ and $10^\circ$.
+For a chemical potential comparison one would need the insertion
+average $\langle V\exp[-\Delta(\beta H)]/(N+1)\rangle$, counting
+overlaps as zero. At $\epsilon=0$ none of 76,032 late bulk trials
+succeeds, and the median fluid importance effective sample size is
+only 9.3 per trajectory. This is a failure of sampling overlap, not
+an infinite solid chemical potential. We observe finite-time protection
+of prepared crystals, not growth or an equilibrium free energy ordering.
+
+\subsection{Is the effect just extra cohesion?}
+For 6IZY, reducing cohesion to $\epsilon=-6$ destroys bulk register
+in all nine runs. At $-4$, slab retention is sensitive to the field.
+We selected this case for follow-up and used eight new paired seeds.
+At the same offset B1 retains 45.1\%, field 1 retains 72.6\% and
+field 2 retains 35.3\%. Thus the fields act in opposite directions.
+
+The fields also change the initial crystal energy. To control that
+scalar, let $U_w$ and $U_0$ be the energies of the same bare slab at
+$-4$, before adding solution. Shift B1 to
+$\epsilon_w^*=-4+(U_0-U_w)/126$ for its 126 contacts. The result is
+\[
+\begin{array}{c|r|rr|c}
+ w & \epsilon_w^* & \text{field (\%)} & \text{matched B1 (\%)} &
+ \text{difference in points (95\%)}\\ \hline
+ 1 & -3.6773 & 72.6 & 57.8 & +14.8\ [5.6,23.9]\\
+ 2 & -4.5273 & 35.3 & 19.4 & +15.9\ [11.2,20.5]
+\end{array}
+\]
+Both fields preserve more register than uniform cohesion at equal
+starting energy. The mean advantage occurs along all three lattice
+axes. This rules against the initial energy alone explaining these
+release curves. It does not isolate periodicity: local rearrangements,
+barriers and solution interactions are not matched. The intervals
+measure seed variation for one selected slab, not uncertainty over
+proteins, fields or the choice of offset. Transient single contacts
+with solution do not persist to the endpoint.
+
+\subsection{Does the same protection extend to an aggregate?}
+We pair each new 6IZY slab with a disordered assembly of 64 molecules
+in the same box. One preparation melts the slab under hard exclusion
+for 2,000 sweeps, then assembles under B1 at $\epsilon=2$ for 1,000
+sweeps. The largest component contains 63--64 molecules and no strict
+repeated interfaces, but some positional memory remains. A second
+preparation assembles from staged random insertions with no lattice
+ancestry. Both comparisons use the same eight slab releases.
+
+For each seed and field, use the energy of the entire filled slab
+at $\epsilon=-4$ as a target. Adjust the offset separately for
+slab B1, aggregate B1 and aggregate field to hit that target.
+Let $R$ denote retention of \emph{all} initial contacts in their
+own relative register, including any solution contacts. No aggregate
+is scored against a crystal template. We estimate
+\[
+ D=(R_{\rm slab,w}-R_{\rm slab,B1})-
+   (R_{\rm agg,w}-R_{\rm agg,B1}).
+\]
+This is a diagnostic of the sufficiency of initial energy, not a
+free energy difference: the offsets differ across arms.
+
+At 500 sweeps the slab gains $17.6\pm10.8$ and $13.5\pm13.1$
+percentage points for fields 1 and 2, respectively. Melt-derived
+aggregates gain only 1.8 and 0.0 points, giving $D=15.8\pm10.9$
+and $13.5\pm13.1$ points (paired 95\% Student half-widths).
+There is an important floor effect. The four aggregate arms retain
+only 0--2.3\% of their starting contacts; the mean largest component
+has fallen to 4--19 molecules. At sweep 25, before that floor,
+$D=-1.5\pm14.4$ and $-0.7\pm6.3$ points. At common $\epsilon=-4$
+instead of common energy, the endpoint contrasts are
+$+24.0\pm6.9$ and $-12.7\pm9.5$ points. Thus the sign is not
+universal under a common Hamiltonian. The starts also differ in
+coordination and preparation history. Neither test isolates a
+thermodynamic reward for periodicity.
+
+The independently packed aggregates have all 64 molecules connected,
+95--106 edges and no strict repeats. Their mean initial Bragg intensity
+is 0.016 versus 0.164 after melt and reassembly. With these competitors
+the equal-energy $D$ at sweep 500 is $+16.3$ [6.2, 26.4] and
+$+13.4$ [0.4, 26.5] points, respectively. But both intervals include
+zero at sweep 100, and by sweep 500 even the best aggregate arm retains
+only 1.5\% on average. The endpoint contrast is robust to removing
+lattice ancestry, not to the choice of time or matching convention.
+These intervals describe seed variation only and are not adjusted
+for multiple comparisons.
+
+\subsection{What would reentrance mean?}
+Use cohesion $\epsilon$ and amplitude $\sigma$ of a fixed field direction
+as independent controls. They are not temperature and salt concentration.
+For a fixed configuration with $M$ contacts and signed field score $S$
+(positive is favorable), the reduced energy is
+\[
+ U(\sigma,\epsilon)=U_\B-\epsilon M-\sigma S+M c(\sigma),\qquad
+ c(\sigma)=\log \E_{\mathrm{dilute},\B} e^{\sigma s},
+\]
+where $s$ is the score of one contact under the B1-weighted contact
+measure. The calibration is convex: $c''$ is the variance of $s$ under
+exponential tilting. Even a single favorable packing can therefore
+have an energy minimum when $c'=S/M$. For the bare 6IZY slab at
+$\epsilon=-4$, energies per contact at $\sigma=0,0.5,1,1.5$ are
+$(-0.080,-0.378,-0.403,-0.173)$ for field 1 but
+$(-0.080,0.070,0.447,1.067)$ for field 2.
+
+This turnover need not survive competition. For a fixed phase restriction
+$X$ and reduced free energy $F_X=-\log Z_X$,
+\[
+ \partial_\sigma F_X=c'\langle M\rangle_X-\langle S\rangle_X,\qquad
+ \partial_\sigma^2 F_X=c''\langle M\rangle_X-
+ \Var_X(S-c'M).
+\]
+The second term allows adaptation within the phase. For a crystal minus
+competitor difference $\Delta F$, a regular crossing has slope
+$d\epsilon_*/d\sigma=c'-\Delta\langle S\rangle/\Delta\langle M\rangle$
+when the denominator is nonzero. At identical fixed contact count
+the calibration cancels exactly. Equilibrium reentrance at fixed
+$\epsilon$ requires a return to the original stable phase after an
+intervening phase, not merely a maximum of retention or a change in
+the preferred packing. A distinct high-disorder arrested aggregate
+would not by itself establish a return to the fluid.
+
+The following is a kinetic map, not a coexistence diagram. Entries are
+mean percent retention of the original slab register after 500 sweeps
+for eight paired starts per cell. The zero column is shared.
+\[
+\begin{array}{c|r|rrr|rrr}
+ & &\multicolumn{3}{c|}{\text{field 1}}&\multicolumn{3}{c}{\text{field 2}}\\
+ \epsilon\backslash\sigma &0&0.5&1&1.5&0.5&1&1.5\\ \hline
+ -5&7.4&24.3&26.0&24.1&8.3&9.2&8.7\\
+ -4&40.7&64.1&69.0&69.0&45.4&34.7&26.7\\
+ -3&73.4&84.5&87.8&88.7&69.0&63.4&49.8
+\end{array}
+\]
+At $-4$, field 1 plateaus: the paired change from 1 to 1.5 is
+$0.0\pm5.8$ percentage points (95\% Student half-width). Field 2's
+small initial rise to 0.5 is $+4.8\pm5.5$ points. Neither resolves a
+rise followed by a fall. No endpoint among the 168 shows registered
+recruitment. These are two directions on one protein, and the
+held-out dilute weight ratios at 1.5 are 1.09 and 1.16, so the
+strongest-field comparison is not perfectly calibrated.
+
 \section{Formal scope}
 \raggedright
 The file \texttt{ReversibleSampling/Quenched.lean} contains thirty
@@ -980,6 +1153,8 @@ variables and \texttt{redistribution\_nonneg} proves nonnegativity
 of the finite relative entropy for positive equal-mass weights.
 Theorems \texttt{observed\_loop} and \texttt{repeated\_plaquette}
 prove the two group identities above.
+\texttt{pressure\_ratio} and \texttt{insertion\_ratio} check the algebra
+of the stated volume weight and finite insertion average, respectively.
 These proofs do not certify the weak-disorder expansion, the
 statistical assumptions, numerical optimizer, equilibration or Rust code.
 \end{document}

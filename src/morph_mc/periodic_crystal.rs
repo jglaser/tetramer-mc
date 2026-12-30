@@ -5,12 +5,14 @@ use rand::SeedableRng;
 use std::{fs, path::Path};
 
 pub mod basin;
+pub mod phase;
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 struct Cell {
     matrix: Mat3,
     inverse: Mat3,
     poses: Vec<Pose>,
+    #[serde(default)]
     degree: usize,
 }
 
@@ -112,16 +114,19 @@ impl Bulk {
     }
 
     fn rebuild(&self) -> Result<(Vec<Vec<Link>>, f64)> {
+        self.try_rebuild()
+            .ok_or_else(|| anyhow::anyhow!("bulk overlap"))
+    }
+
+    fn try_rebuild(&self) -> Option<(Vec<Vec<Link>>, f64)> {
         let mut graph = Vec::new();
         let mut total = 0.;
         for (i, &p) in self.cell.poses.iter().enumerate() {
-            let row = self
-                .links(i, p)
-                .ok_or_else(|| anyhow::anyhow!("bulk overlap at {i}"))?;
+            let row = self.links(i, p)?;
             total += self.wedges(&row) + row.iter().map(|l| l.energy).sum::<f64>() / 2.;
             graph.push(row);
         }
-        Ok((graph, total))
+        Some((graph, total))
     }
 }
 
@@ -145,7 +150,10 @@ pub fn run(dir: &Path, arm: &str, seed: u64, sweeps: usize) -> Result<()> {
     let tree = SphereTree::new(serde_json::from_slice(&fs::read(dir.join("shape.json"))?)?)?;
     let chem: ChemistryModel = serde_json::from_slice(&fs::read(dir.join("endpoint.json"))?)?;
     ensure!(!chem.interface_weights.is_empty() && !chem.endpoint_wedge.is_empty());
-    ensure!(chem.endpoint_repeat == 0., "periodic probe does not include four-body paths");
+    ensure!(
+        chem.endpoint_repeat == 0.,
+        "periodic probe does not include four-body paths"
+    );
     ensure!(matches!(arm, "hard" | "ml" | "well") && !cell.poses.is_empty());
     let width: f64 = if arm == "well" { 6. } else { 0. };
     let reach = 2. * tree.bound + width.max(4_f64);

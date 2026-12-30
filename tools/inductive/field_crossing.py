@@ -8,6 +8,7 @@ upper bound on the crystal free energy, with no hysteretic low-K branch.
 import json
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
 
@@ -138,8 +139,10 @@ def system(args, pid, pack, ham):
     folder.mkdir(exist_ok=True)
     for name, source in (("cell", f"cell-{pack}"), ("shape", "shape"), ("endpoint", ham)):
         path = folder / f"{name}.json"
-        if not path.is_symlink():
+        try:
             path.symlink_to(root / f"{source}.json")
+        except FileExistsError:
+            pass  # another seed of the same packing got here first
     return folder
 
 
@@ -150,15 +153,29 @@ def release(args, pid, pack, ham, seed, samples, cycle):
     k, v = quadrature(KSTOP, KMAX, NODES)
     beta = [*x, *([1.0] * len(k))]
     spring = [*([KMAX] * len(x)), *k[::-1]]
-    if cycle:
+    if cycle and not args.split:
         beta, spring = beta + beta[::-1], spring + spring[::-1]
-    f = window(
-        args.bin,
-        system(args, pid, pack, ham),
-        f"{'cycle' if cycle else 'rank'}-{seed}",
-        dict(burn=samples // 2, samples=samples, springs=spring, coupling=beta, refresh=True),
-        seed,
-    )
+    folder = system(args, pid, pack, ham)
+
+    def one(i):
+        # Short task: one window. The perfect lattice is a razor-thin energy
+        # minimum that full chemistry never leaves, so first decorrelate at the
+        # weakest coupling node under the same spring.
+        part = dict(burn=samples // 2, samples=samples, springs=[spring[i]] * 2,
+                    coupling=[float(x[0]), beta[i]], refresh=True)
+        return window(args.bin, folder, f"warm-{seed}-{i}", part, seed * 1000 + i)[-1]
+
+    if args.split:
+        cycle = False
+        with ThreadPoolExecutor(len(beta)) as pool:
+            f = list(pool.map(one, range(len(beta))))
+    else:
+        f = window(
+            args.bin, folder, f"{'cycle' if cycle else 'rank'}-{seed}",
+            dict(burn=samples // 2, samples=samples, springs=spring, coupling=beta,
+                 refresh=True),
+            seed,
+        )
     y = np.array([np.mean(a["samples"], axis=0) for a in f])
     m = load(args.out / pid / f"cell-{pack}.json")
     n = len(m["poses"])
@@ -175,14 +192,17 @@ def release(args, pid, pack, ham, seed, samples, cycle):
 def low(args, pid, pack, ham, seed, j, displaced):
     """Long window below KSTOP, from the perfect or from a fully loosened lattice."""
     k = float(LOW[j])
-    path = [float(LOW[0]), k] if displaced else [k]
+    # Warm up at weak chemistry, settle at full chemistry, then measure; from
+    # the tight side (KSTOP) or the loose side (LOW[0]) of the target spring.
+    start = float(LOW[0]) if displaced else KSTOP
+    weak = float((np.polynomial.legendre.leggauss(CHEMISTRY)[0][0] + 1) / 2)
     f = window(
         args.bin,
         system(args, pid, pack, ham),
-        f"low-{seed}-{j}-{int(displaced)}",
-        dict(burn=args.long // 2, samples=args.long, springs=path,
-             coupling=[1.0] * len(path), refresh=True),
-        seed + 1000 * j,
+        f"lowwarm-{seed}-{j}-{int(displaced)}",
+        dict(burn=args.long // 2, samples=args.long, springs=[start, start, k],
+             coupling=[weak, 1.0, 1.0], refresh=True),
+        seed * 1000 + j,
     )
     y = np.array(f[-1]["samples"])
     a, b = np.array_split(y[:, 0], 2)
@@ -226,6 +246,8 @@ def main():
     ap.add_argument("--long", type=int, default=1500)
     ap.add_argument("--seeds", type=int, nargs="+", default=[11, 12, 13])
     ap.add_argument("--ids", nargs="+")
+    ap.add_argument("--split", action="store_true", help="one task per window")
+    ap.add_argument("--replicas", type=int, default=1, help="short low-K replicas")
     args = ap.parse_args()
     ids = args.ids or load(args.mc / "replica-entropy-1/summary.json")["ids"]
     size = {p: -(args.out / p / "shape.json").stat().st_size for p in ids if (args.out / p).exists()}
@@ -254,11 +276,12 @@ def main():
             for s in args.seeds
             if a == MODELS[0] or win[p, a] not in [win[p, q] for q in MODELS[: MODELS.index(a)]]
         ]
-        run(args, release, jobs, "final")
+        run(args, release, jobs, "final-split" if args.split else "final")
     else:
         jobs = [
-            (p, win[p, a], a, 21, j, d)
+            (p, win[p, a], a, 21 + r, j, d)
             for p in ids for a in MODELS for j in range(len(LOW)) for d in (False, True)
+            for r in range(args.replicas)
         ]
         run(args, low, jobs, "low")
 

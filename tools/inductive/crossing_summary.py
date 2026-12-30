@@ -1,4 +1,4 @@
-"""Paired thermal net gains and fixed-condition saturation test."""
+"""Thermal net gain of field-selected crystals, against B1 and the associated fluid."""
 
 import json
 import sys
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from field_crossing import LOW, MODELS, NODES, rows, winners
+from field_crossing import LOW, MODELS, rows, winners
 from packing_scaling import interval
 from quenched import load
 
@@ -16,89 +16,113 @@ class Args:
 
 
 def low_table(out):
-    """-int_0^KSTOP <H> dK, trapezoid in log K plus the K<LOW[0] rectangle."""
-    if not (out / "low.jsonl").exists():
-        return {}
     h, t = {}, np.log(LOW)
     for r in rows(out / "low.jsonl"):
-        a = h.setdefault((r["pid"], r["ham"]), np.zeros((2, len(LOW), 2)))
-        a[int(r["displaced"]), r["j"]] = r["h"]
-    # Halves of each window diagnose drift; report the second half.
-    return {
-        k: [-np.trapezoid(x[:, 1] * LOW, t) - x[0, 1] * LOW[0] for x in v]
-        for k, v in h.items()
-    }
+        h.setdefault((r["pid"], r["ham"], r["seed"]), np.zeros((2, len(LOW))))[
+            int(r["displaced"]), r["j"]
+        ] = np.mean(r["h"])
+    table = {}
+    for (p, m, _), v in h.items():
+        # -int_0^KSTOP <H> dK for one replica: [perfect start, loosened start].
+        table.setdefault((p, m), []).append(
+            [-np.trapezoid(x * LOW, t) - x[0] * LOW[0] for x in v]
+        )
+    return {k: np.mean(v, axis=0) for k, v in table.items()}
 
 
 def main():
     out = Path(sys.argv[1])
+    source = sys.argv[2] if len(sys.argv) > 2 else "final-split"
     args = Args()
     args.out = out
     win = winners(args)
     ids = sorted({p for p, _ in win})
     g = {}
-    for r in rows(out / "final.jsonl"):
-        g.setdefault((r["pid"], r["pack"], r["ham"]), []).append(r["g"])
-    g = {k: np.array(v) for k, v in g.items()}
+    for r in rows(out / f"{source}.jsonl"):
+        g.setdefault((r["pid"], r["pack"], r["ham"]), []).append(np.mean(r["g"]))
+    se = {k: np.std(v, ddof=1) / len(v) ** 0.5 for k, v in g.items()}
+    g = {k: np.mean(v) for k, v in g.items()}
     low = low_table(out)
-    comp = load(out / "competitor.json") if (out / "competitor.json").exists() else {}
-    table, own, foreign, frozen, loops, lows = {}, [], [], [], [], []
+    comp = load(out / "competitor.json")
+    table = {}
     for p in ids:
-        base = g[p, win[p, "B1"], "B1"]
-        net = {}
-        for i, f in enumerate(MODELS[1:]):
-            other = MODELS[2 - i]
-            a = g[p, win[p, f], f]
-            net[f] = dict(
-                mean=float(base.mean() - a.mean()),
-                se=float(np.hypot(base.mean(1).std(ddof=1), a.mean(1).std(ddof=1)) / len(a) ** 0.5),
-                frozen=float(base.mean() - g[p, win[p, "B1"], f].mean()),
-                foreign=float(base.mean() - g[p, win[p, other], f].mean()),
-                baseline_cost=float(g[p, win[p, f], "B1"].mean() - base.mean()),
-                g=float(a.mean()),
-            )
-            if low:
-                net[f]["low"] = [
-                    float(low[p, "B1"][d] - low[p, f][d]) for d in (0, 1)
-                ]
-        info = load(out / p / "candidates.json")["static"]
-        s = [min(r[h] for r in info[m]) for h, m in enumerate(MODELS)]
-        table[p] = dict(g_B1=float(base.mean()), net=net, static=[s[0] - s[1], s[0] - s[2]])
-        own.append([net[f]["mean"] for f in MODELS[1:]])
-        foreign.append([net[f]["foreign"] for f in MODELS[1:]])
-        frozen.append([net[f]["frozen"] for f in MODELS[1:]])
-        loops += [float((v[:, 0] - v[:, 1]).mean()) for k, v in g.items() if k[0] == p]
-        if low:
-            lows.append([net[f]["low"] for f in MODELS[1:]])
-        if p in comp:
-            c = comp[p]
-            hard = np.mean(c["hard"])
-            fl = {
-                h: [float(hard + np.mean([v[d] for v in c["couple"][h]])) for d in ("up", "down")]
-                for h in MODELS
-            }
-            table[p]["fluid"] = fl
-            table[p]["K"] = c["K"]
-    own = np.array(own)
+        # Each Hamiltonian takes the best of the three candidate packings on
+        # fresh seeds: neither side keeps a packing chosen on the ranking noise.
+        packs = sorted({win[p, m] for m in MODELS})
+        best = {m: min(g[p, i, m] for i in packs) for m in MODELS}
+        own = {m: g[p, win[p, m], m] for m in MODELS}
+        c = comp[p]
+        hard = np.mean(c["hard"])
+        fluid = {
+            m: [hard + np.mean([v[d] for v in c["couple"][m]]) for d in ("up", "down")]
+            for m in MODELS
+        }
+        table[p] = dict(
+            solid=own,
+            se={m: se[p, win[p, m], m] for m in MODELS},
+            net=[own["B1"] - own[m] for m in MODELS[1:]],
+            net_best=[best["B1"] - best[m] for m in MODELS[1:]],
+            fixed=[own["B1"] - g[p, win[p, "B1"], m] for m in MODELS[1:]],
+            wrong=[own["B1"] - g[p, win[p, MODELS[2 - i]], m] for i, m in enumerate(MODELS[1:])],
+            cost=[g[p, win[p, m], "B1"] - own["B1"] for m in MODELS[1:]],
+            low={m: np.asarray(low.get((p, m), [np.nan, np.nan])).tolist() for m in MODELS},
+            fluid=fluid,
+            fluid_shift=[
+                [fluid[m][d] - fluid["B1"][d] for d in (0, 1)] for m in MODELS[1:]
+            ],
+            degree={m: float(np.mean([v["degree"][-1] for v in c["couple"][m]])) for m in MODELS},
+        )
+    t = table.values()
+
+    def gaps(relaxed, branch):
+        # Solid minus fluid. relaxed: None = K40 bound, 0/1 = perfect/loosened start.
+        return np.array([
+            [
+                r["solid"][m] + (0 if relaxed is None else r["low"][m][relaxed])
+                - r["fluid"][m][branch]
+                for m in MODELS
+            ]
+            for r in t
+        ])
+
+    net = np.array([r["net"] for r in t])
+    lowd = np.array([[[r["low"]["B1"][d] - r["low"][m][d] for d in (0, 1)] for m in MODELS[1:]] for r in t])
     result = dict(
-        net=interval(own.mean(1)),
-        static=interval([np.mean(t["static"]) for t in table.values()]),
-        positive=[int((own > 0).sum()), int(own.size)],
-        fixed_B1_packing=interval(np.mean(frozen, 1)),
-        wrong_field_packing=interval(np.mean(foreign, 1)),
-        loop=dict(mean=float(np.mean(loops)), rms=float(np.std(loops)), max=float(np.abs(loops).max())),
+        source=source,
+        net_K40=interval(net.mean(1)),
+        net_K40_positive=[int((net > 0).sum()), int(net.size)],
+        net_K40_best_of_three=interval(np.mean([r["net_best"] for r in t], 1)),
+        fixed_B1_packing=interval(np.mean([r["fixed"] for r in t], 1)),
+        wrong_field_packing=interval(np.mean([r["wrong"] for r in t], 1)),
+        B1_cost_of_field_packing=interval(np.mean([r["cost"] for r in t], 1)),
+        low_correction_to_net=[interval(lowd[:, :, d].mean(1)) for d in (0, 1)],
+        net_relaxed=[interval((net + lowd[:, :, d]).mean(1)) for d in (0, 1)],
+        net_relaxed_positive=[int(((net + lowd[:, :, d]) > 0).sum()) for d in (0, 1)],
+        net_no_field_credit=interval(
+            (net + np.array([[r["low"]["B1"][1]] * 2 for r in t])).mean(1)
+        ),
+        fluid_shift=[interval(np.array([r["fluid_shift"] for r in t])[:, :, d].mean(1)) for d in (0, 1)],
+        fluid_loop=interval([np.mean([r["fluid"][m][0] - r["fluid"][m][1] for m in MODELS]) for r in t]),
+        gap={},
         proteins=table,
     )
-    if low:
-        result["low_correction"] = [interval(np.array(lows)[:, :, d].mean(1)) for d in (0, 1)]
-    (out / "crossing.json").write_text(json.dumps(result, indent=2))
-    print(json.dumps({k: v for k, v in result.items() if k != "proteins"}, indent=1))
-    for p, t in table.items():
-        print(p, "gB1 %.2f" % t["g_B1"], " ".join(
-            "%s net %.2f+-%.2f static %.2f fixed %.2f wrong %.2f low %s |" % (
-                f, n["mean"], n["se"], t["static"][i], n["frozen"], n["foreign"], np.round(n.get("low", []), 2))
-            for i, (f, n) in enumerate(t["net"].items())),
-            "fluid", {k: np.round(v, 2).tolist() for k, v in t.get("fluid", {}).items()}, "lnK %.2f" % np.log(t["K"]) if "K" in t else "")
+    for relaxed, name in ((None, "K40 bound"), (0, "perfect start"), (1, "loosened start")):
+        for b, branch in enumerate(("fluid up", "fluid down")):
+            x = gaps(relaxed, b)
+            result["gap"][f"{name} / {branch}"] = dict(
+                mean=x.mean(0).tolist(),
+                B1_positive=int((x[:, 0] > 0).sum()),
+                field_negative=int((x[:, 1:] < 0).sum()),
+                crossings=int(((x[:, :1] > 0) & (x[:, 1:] < 0)).sum()),
+            )
+    (out / f"crossing-{source}.json").write_text(json.dumps(result, indent=1))
+    for k, v in result.items():
+        if k not in ("proteins", "gap"):
+            print(k, json.dumps(v) if not isinstance(v, dict) else {a: np.round(b, 2).tolist() for a, b in v.items()})
+    for k, v in result["gap"].items():
+        print("gap", k, np.round(v["mean"], 2), "B1>0:", v["B1_positive"], "/12  field<0:", v["field_negative"], "/24  crossings:", v["crossings"], "/24")
+    for p, r in table.items():
+        print(p, "net", np.round(r["net"], 2), "best3", np.round(r["net_best"], 2), "se", np.round(list(r["se"].values()), 2), "fixed", np.round(r["fixed"], 2), "cost", np.round(r["cost"], 2))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/inductive"))
 import mayer  # noqa: E402
 import site_loss  # noqa: E402
 import repeat_site  # noqa: E402
+import quenched  # noqa: E402
+import aeolotopic  # noqa: E402
+from gp_order import network  # noqa: E402
+from gp_tail import persistence  # noqa: E402
+from packing_selection import fragment  # noqa: E402
+import collective_selection as collective  # noqa: E402
+import basin_competition as competition  # noqa: E402
+import replica_entropy as replica  # noqa: E402
+from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
+from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
 import joint_site  # noqa: E402
 import negative_factorial as negatives  # noqa: E402
@@ -35,6 +45,212 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_reference_and_symmetric_replicas_have_different_high_overlap_costs(self):
+        p = np.array([0.75, 0.25])
+        stats = replica.replicas(1000 + np.log(p), np.eye(2))
+        h = replica.N * replica.COUPLINGS
+        expected = p[:, None] * np.exp(h)
+        q = expected / (1 - p[:, None] + expected)
+        np.testing.assert_allclose(stats["ref_q"], p @ q)
+        np.testing.assert_allclose(stats["sym_q"], 5 * np.exp(h) / (3 + 5 * np.exp(h)))
+        self.assertAlmostEqual(replica.N * stats["entropy"], -p @ np.log(p))
+        self.assertAlmostEqual(replica.N * stats["renyi"], -np.log(5 / 8))
+        self.assertAlmostEqual(stats["high_cost"], stats["entropy"])
+        self.assertGreater(stats["entropy"], stats["renyi"])
+        coarse = replica.replicas(np.log(p), np.array([[1.0, 0.75], [0.75, 1.0]]))
+        self.assertAlmostEqual(coarse["high_cost"], 0.0)
+
+    def test_quenched_entropy_is_not_entropy_of_a_mixture(self):
+        # Two fields select opposite states of the aggregate, leaving the
+        # crystal unchanged. Mixing the fields first would erase the effect.
+        z = np.zeros((1, 2, 2, 2, 2))
+        z[0, 0, :, 1] = [[100.0, 0.0], [0.0, 100.0]]
+        stats = replica.evaluate(z, np.tile(np.eye(2), (1, 2, 1, 1)))
+        np.testing.assert_allclose(
+            replica.entropy_effect(stats).mean(axis=1), [[0.0, np.log(2) / replica.N]]
+        )
+
+    def test_overlap_rejects_relabelled_or_rigidly_transformed_duplicates(self):
+        xyz = np.array([[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], [0.0, 50.0, 0.0]])
+        rot = Rotation.random(3, random_state=44).as_matrix()
+        left = [pose(x, r) for x, r in zip(xyz, rot, strict=True)]
+        g = Rotation.random(random_state=18).as_matrix()
+        right = [pose(g @ x + 4, g @ r) for x, r in zip(xyz, rot, strict=True)][::-1]
+        f = replica.descriptors(left)
+        self.assertEqual(replica.overlap(f, replica.descriptors(right)), 1)
+        other = [pose(2 * x, r) for x, r in zip(xyz, rot, strict=True)]
+        refs, meta = replica.library(enumerate([left, right, other]), 2)
+        self.assertEqual(meta["labels"], [0, 2])
+        self.assertLess(meta["q"][0][1], 1.0)
+        self.assertEqual(len(refs), 2)
+
+    def test_redistribution_separates_uniform_gain_from_switching_basins(self):
+        z = np.log([[1.0, 1.0], [2.0, 2.0], [1.0, 3.0]])
+        np.testing.assert_allclose(
+            replica.redistribution(z),
+            [0, 0, np.log(4 / 3) / (2 * replica.N)],
+            atol=1e-14,
+        )
+
+    def test_contact_matched_lattice_cuts_are_connected(self):
+        ref = fragment([30, 52, 40], Rotation.random(random_state=17).as_matrix())
+        for count in (7, 8, 9, 12):
+            cut = competition.crystal_cut(ref, 8, count if count != 12 else None)
+            ids = [ref["poses"].index(p) for p in cut]
+            edges = [(i, j) for i, j in ref["edges"] if i in ids and j in ids]
+            self.assertEqual(len(edges), count)
+            self.assertEqual(set(competition.connected_cut(edges, 8)), set(ids))
+            self.assertIsNone(competition.connected_cut(edges + [(55, 56)], 9))
+
+    def test_constant_field_gain_in_both_phases_does_not_imply_selectivity(self):
+        crystal = np.array([[[1.0, 2.0, 3.0], [2.0, 4.0, 1.0], [1.0, 1.0, 5.0]]])
+        aggregate = crystal - 0.8
+        stats = competition.advantages(crystal - aggregate)
+        self.assertAlmostEqual(stats["matched"][0], 0.8)
+        self.assertAlmostEqual(stats["matched_minus_no_field"][0], 0)
+        self.assertAlmostEqual(stats["matched_minus_swapped"][0], 0)
+
+    def test_dimer_moves_release_a_frozen_clash_but_not_external_clashes(self):
+        ref = dict(
+            poses=[pose(np.array([x, 0, 0]), np.eye(3)) for x in (0, 3.8, 7.6)],
+            edges=[[0, 1], [1, 2]],
+        )
+        model = parameters(
+            dict(
+                interface_weights=np.ones((6, 112)),
+                interface_residual=np.zeros((6, 112)),
+                interface_offset=-2,
+            )
+        )
+        # Together, both partners can translate left. Only the right dimer
+        # then encounters a third, frozen body on its left.
+        t = np.array([[0, 0, 0], [-0.6, 0, 0]] * 2)
+        single, joint = collective.dimers(
+            ref,
+            np.zeros((1, 3)),
+            np.array([1.7]),
+            np.array([2]),
+            [model],
+            (t, np.tile(np.eye(3), (4, 1, 1)), np.zeros(4)),
+        )
+        self.assertTrue(np.isinf(single[1, 0, 1]))
+        np.testing.assert_allclose(joint[:, 0], [[-3, -3], [-2, np.inf]])
+        score, _ = collective.cover(
+            single[[0, 2]], joint[:1], np.zeros(2), np.array([1, 2, 1])
+        )
+        np.testing.assert_allclose(score, [-4])
+
+    def test_field_swap_removes_additive_packing_and_model_effects(self):
+        y = np.array([[[0.0, 1.0, 3.0], [2.0, 3.0, 5.0], [4.0, 5.0, 7.0]]])
+        self.assertEqual(collective.contrasts(y)["matched_minus_swapped"][0], 0)
+        y[0, 2, 2] += 1
+        self.assertEqual(collective.contrasts(y)["matched_minus_swapped"][0], 0.5)
+
+    def test_cell_free_energy_prefers_wide_basin_and_counts_hard_rejections(self):
+        energy = np.array([[[-3.0], [-2.0]], *[[[np.inf], [-2.0]]] * 3])
+        f, ess = free_energy(energy, np.zeros(4))
+        np.testing.assert_allclose(f, [-3 + np.log(4), -2])
+        np.testing.assert_allclose(ess[:, 0], [1, 4])
+        self.assertLess(f[1], f[0])
+
+    def test_cell_moves_change_contact_support_and_split_energy(self):
+        ref = dict(poses=[pose(np.array([x, 0, 0]), np.eye(3)) for x in (0, 3.8)])
+        model = parameters(
+            dict(
+                interface_weights=np.ones((6, 112)),
+                interface_residual=np.zeros((6, 112)),
+                interface_offset=-2,
+                interface_field=[1.0],
+            )
+        )
+        energy = cells(
+            ref,
+            np.zeros((1, 3)),
+            np.array([1.7]),
+            np.array([2]),
+            [model],
+            np.array([[0, 0, 0], [0.6, 0, 0]]),
+            np.tile(np.eye(3), (2, 1, 1)),
+        )
+        np.testing.assert_allclose(energy[:, 0], [[-1.5, -1.5], [np.inf, 0]])
+
+    def test_cell_mixture_integrates_uniform_volume(self):
+        t, _, logw = perturbations(712, 12)
+        weight = np.exp(logw)
+        self.assertAlmostEqual(weight.mean(), 1, delta=0.002)
+        self.assertAlmostEqual(
+            (np.linalg.norm(t, axis=1) * weight).mean(), 0.75**2, delta=0.003
+        )
+
+    def test_selection_cut_counts_all_three_translation_classes(self):
+        ref = fragment([30, 52, 40], Rotation.random(random_state=17).as_matrix())
+        self.assertEqual(len(ref["poses"]), 32)
+        basis = stability.templates(ref)[0][:3]
+        x = stability.relative(ref["poses"], ref["edges"])[0]
+        counts = np.isclose(abs(x @ np.linalg.inv(basis)), 1)
+        np.testing.assert_array_equal(counts.sum(1), np.ones(len(x)))
+        np.testing.assert_array_equal(counts.sum(0), [20, 20, 23])
+
+    def test_tail_episode_restarts_after_a_gap_and_censors_last_frame(self):
+        keys = [(10, 0, 1), (10, 1, 2), (20, 0, 1), (30, 1, 2)]
+        x = np.zeros((4, 3))
+        r = np.tile(np.eye(3).ravel(), (4, 1))
+        stats = persistence(keys, x, r, np.array([True, False, False, True]), 30)
+        self.assertAlmostEqual(stats["new_tail"], 2 / 3)
+        self.assertEqual(stats["entry_weighted"], 0.75)
+        self.assertEqual(stats["switching_gain"], -0.25)
+        self.assertEqual(stats["tail"]["count"], 1)
+        self.assertEqual(stats["other"]["present"], 0)
+        self.assertEqual(stats["crossings"], 0)
+        gained = persistence(keys, x, r, np.array([False, False, True, True]), 30)
+        self.assertEqual(gained["close_crossings"], 1)
+
+    def test_repeat_network_rejects_disconnected_dimers_and_counts_inverse(self):
+        poses = [pose(np.array([x, 0, 0]), np.eye(3)) for x in (0, 30, 60, 90)]
+        dimers = network(poses, [(0, 1), (3, 2)])
+        self.assertTrue(dimers["strict"]["disconnected"])
+        self.assertEqual(dimers["strict"]["edges"], [])
+        chain = network(poses, [(0, 1), (2, 1), (2, 3)])
+        self.assertEqual(chain["strict"]["largest"], 4)
+        self.assertEqual(network(poses, [])["loose"]["largest"], 1)
+
+    def test_self_inverse_contact_is_not_a_repeat(self):
+        poses = [
+            pose(np.zeros(3), np.eye(3)),
+            pose(
+                np.array([30, 0, 0]),
+                Rotation.from_euler("z", 180, degrees=True).as_matrix(),
+            ),
+        ]
+        self.assertEqual(network(poses, [(0, 1)])["strict"]["edges"], [])
+
+    def test_dilute_matching_does_not_fit_validation_contacts(self):
+        fit = np.array([True, True, False])
+        base = -np.log([2.0, 3.0, 1.0])
+        trial = -np.log([4.0, 6.0, 3.0])
+        result = aeolotopic.calibrate(base, trial, fit)
+        self.assertAlmostEqual(result["offset"], np.log(2))
+        self.assertAlmostEqual(result["validation_ratio"], 1.5)
+
+    def test_quenched_normalizes_before_averaging(self):
+        result = quenched.predict(
+            np.zeros(1),
+            np.array([True]),
+            np.array([[2.0]]),
+            np.zeros(1),
+            np.eye(1),
+            np.array([[-1.0, 1.0]]),
+        )
+        self.assertAlmostEqual(result["quenched"], 0.5)
+        self.assertAlmostEqual(result["annealed"], 1 / (1 + np.exp(-2)))
+
+    def test_laplace_correlated_features(self):
+        x = csr_matrix([[1.0, 2.0], [-1.0, -2.0]])
+        mean, factor = quenched.laplace(x, np.zeros(2), np.ones(2))
+        np.testing.assert_allclose(mean, 0)
+        precision = np.eye(2) + 0.25 * (x.T @ x).toarray()
+        np.testing.assert_allclose(factor @ factor.T, np.linalg.inv(precision))
+
     def test_repeat_balance_includes_empty_and_competitors(self):
         site = np.array([True, False]), np.log([0.25, 0.5]), np.array([2.0, 0.0])
         weight = repeat_site.calibrate([site], np.array(["a"]), 2.0)

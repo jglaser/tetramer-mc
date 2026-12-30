@@ -254,7 +254,7 @@ fn draw(rng: &mut StdRng, center: Pose) -> (Pose, f64) {
     draw_caps(rng, center, &caps, 12)
 }
 
-fn draw_caps(
+pub(super) fn draw_caps(
     rng: &mut StdRng,
     center: Pose,
     caps: &[(f64, f64, f64)],

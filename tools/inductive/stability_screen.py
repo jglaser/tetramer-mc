@@ -124,7 +124,7 @@ def prepare(args):
     return records
 
 
-def simulate(args, job, *, bodies=256, local=False):
+def simulate(args, job, *, bodies=256, local=False, sweeps=100):
     pid, replica, arm = job
     folder = args.out / pid
     out = folder / arm / str(replica)
@@ -147,7 +147,7 @@ def simulate(args, job, *, bodies=256, local=False):
         "2800",
         "--no-solvation",
         "--sweeps",
-        "100",
+        str(sweeps),
         "--sample-every",
         "10",
         "--seed",

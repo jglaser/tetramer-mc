@@ -1,5 +1,33 @@
 import ReversibleSampling
 
+#print axioms ReversibleSampling.Quenched.normalized
+#print axioms ReversibleSampling.Quenched.annealed_tilt
+#print axioms ReversibleSampling.Quenched.total_variance
+#print axioms ReversibleSampling.Quenched.joint_balance
+#print axioms ReversibleSampling.Quenched.variance
+#print axioms ReversibleSampling.Quenched.gaussian_bonus
+#print axioms ReversibleSampling.Quenched.repeat_excess
+#print axioms ReversibleSampling.Quenched.field_norm
+#print axioms ReversibleSampling.Quenched.match_mass
+#print axioms ReversibleSampling.Quenched.mean_shift
+#print axioms ReversibleSampling.Quenched.tail_enrichment
+#print axioms ReversibleSampling.Quenched.episode_decomposition
+#print axioms ReversibleSampling.Quenched.selection_gain
+#print axioms ReversibleSampling.Quenched.repeated_variance
+#print axioms ReversibleSampling.Quenched.cell_factorization
+#print axioms ReversibleSampling.Quenched.cell_static
+#print axioms ReversibleSampling.Quenched.basin_tradeoff
+#print axioms ReversibleSampling.Quenched.dimer_cover
+#print axioms ReversibleSampling.Quenched.crossed_interaction
+#print axioms ReversibleSampling.Quenched.basin_bridge
+#print axioms ReversibleSampling.Quenched.basin_cycle
+#print axioms ReversibleSampling.Quenched.basin_multiplicity
+#print axioms ReversibleSampling.Quenched.basin_entropy
+#print axioms ReversibleSampling.Quenched.reference_replica
+#print axioms ReversibleSampling.Quenched.symmetric_replica
+#print axioms ReversibleSampling.Quenched.redistribution
+#print axioms ReversibleSampling.Quenched.redistribution_nonneg
+
 #print axioms ReversibleSampling.RepeatDock.kernel_swap
 #print axioms ReversibleSampling.RepeatDock.score_swap
 #print axioms ReversibleSampling.RepeatDock.incident_delta

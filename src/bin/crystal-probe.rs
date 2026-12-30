@@ -27,6 +27,14 @@ enum Probe {
     },
     /// Initial seed detachment energies and hard monomer volume.
     Fragment { dir: PathBuf },
+    /// Joint local partition function around a labeled finite fragment.
+    Basin {
+        dir: PathBuf,
+        reference: PathBuf,
+        seed: u64,
+        particles: usize,
+        steps: usize,
+    },
     /// Fixed-cell periodic local-move stability control.
     Periodic {
         dir: PathBuf,
@@ -61,6 +69,15 @@ fn main() -> Result<()> {
         } => tetramer_mc::morph_mc::crystal_balance::site_bank(&dir, samples, seed, pair_basis),
         Probe::Balance { root, replica } => dock_flux(&root, replica),
         Probe::Fragment { dir } => fragment_properties(&dir),
+        Probe::Basin {
+            dir,
+            reference,
+            seed,
+            particles,
+            steps,
+        } => tetramer_mc::morph_mc::periodic_crystal::basin::run(
+            &dir, &reference, seed, particles, steps,
+        ),
         Probe::Periodic {
             dir,
             arm,

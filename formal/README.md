@@ -11,6 +11,12 @@ general measurable spaces; auxiliary counts live in the natural numbers.
 
 ## Proven statements
 
+`ReversibleSampling/Quenched.lean` treats a chemistry realization as a
+frozen component of the Markov state. See
+[`quenched-chemistry.tex`](../docs/quenched-chemistry.tex) for the
+partition-function tilt, variance decomposition, Gaussian repeat bonus
+and the limits of the correspondence to the local repeat interaction.
+
 `ReversibleSampling/Balance.lean` starts with any measurable kernel
 `A(x,dy)` of mass at most one and defines
 

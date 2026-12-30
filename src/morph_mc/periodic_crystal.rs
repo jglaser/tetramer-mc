@@ -4,6 +4,8 @@ use crate::math::{Mat3, dot};
 use rand::SeedableRng;
 use std::{fs, path::Path};
 
+pub mod basin;
+
 #[derive(serde::Deserialize)]
 struct Cell {
     matrix: Mat3,
@@ -123,6 +125,21 @@ impl Bulk {
     }
 }
 
+fn replace_links(graph: &mut [Vec<Link>], b: usize, next: Vec<Link>) {
+    for link in std::mem::take(&mut graph[b]) {
+        graph[link.other].retain(|l| l.other != b);
+    }
+    for link in &next {
+        graph[link.other].push(Link {
+            other: b,
+            energy: link.energy,
+            patch: link.reverse.clone(),
+            reverse: link.patch.clone(),
+        });
+    }
+    graph[b] = next;
+}
+
 pub fn run(dir: &Path, arm: &str, seed: u64, sweeps: usize) -> Result<()> {
     let cell: Cell = serde_json::from_slice(&fs::read(dir.join("cell.json"))?)?;
     let tree = SphereTree::new(serde_json::from_slice(&fs::read(dir.join("shape.json"))?)?)?;
@@ -200,18 +217,7 @@ pub fn run(dir: &Path, arm: &str, seed: u64, sweeps: usize) -> Result<()> {
             if !accept_log_ratio(-de, &mut rng) {
                 continue;
             }
-            for link in std::mem::take(&mut graph[b]) {
-                graph[link.other].retain(|l| l.other != b);
-            }
-            for link in &next {
-                graph[link.other].push(Link {
-                    other: b,
-                    energy: link.energy,
-                    patch: link.reverse.clone(),
-                    reverse: link.patch.clone(),
-                });
-            }
-            graph[b] = next;
+            replace_links(&mut graph, b, next);
             bulk.cell.poses[b] = new;
             energy += de;
             accepted += 1;

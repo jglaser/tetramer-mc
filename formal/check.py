@@ -57,7 +57,10 @@ record = {
     "checks": checks,
     "theorems_axiom_audited": expected,
     "source_sha256": {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files},
-    "scope": "General measurable-state accept/reject balance; finite-density MH and "
+    "scope": "Finite quenched predictive normalization, conditional balance, covariance "
+             "and Gaussian repeat bonus, normalized atom field, contact-mass matching, "
+             "Boltzmann tail enrichment, episode decomposition, packing selection and cell basin identities; "
+             "general measurable-state accept/reject balance; finite-density MH and "
              "measure-preserving deterministic-involution specializations; conditional "
              "auxiliary marginal and hybrid invariance; marked Poisson memory refresh, "
              "birth-law necessity, docking reach and joint physical-move balance; "

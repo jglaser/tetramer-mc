@@ -19,6 +19,103 @@ fn build(poses: Vec<Pose>, weight: f64) -> MorphMc {
     build_fixed(poses, weight, fixed)
 }
 
+#[test]
+fn joint_cap_partition_counts_overlaps_and_lost_contacts() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("joint-caps-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("shape.json"),
+        r#"{"volume":14,"atoms":[{"center":[0,0,0],"radius":1.5}],"atom_names":[["ALA",1,"CA"]]}"#,
+    )
+    .unwrap();
+    let model = serde_json::json!({
+        "flags":[], "weights":[0,0,0,0,0,0,0],
+        "endpoint_weights":{"C":[0,0]}, "endpoint_mayer":true, "endpoint_wedge":[0],
+        "endpoint_orientation":[0,0,0,0,0,0,0,0], "interface_weights":vec![vec![1.;4];6],
+        "interface_offset":-1.
+    });
+    fs::write(dir.join("endpoint.json"), model.to_string()).unwrap();
+    let reference = dir.join("pair.json");
+    fs::write(
+        &reference,
+        serde_json::to_vec(&[pose(0.), pose(3.5)]).unwrap(),
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_crystal-probe"))
+        .arg("basin")
+        .arg(&dir)
+        .arg(reference)
+        .args(["101", "1024", "4"])
+        .output()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    // The difference of two independent ball samples has radial density
+    // proportional to r^2 times the intersection volume of two balls.
+    let cdf = |d: f64| {
+        let a: f64 = 0.75;
+        let dr = 2. * a / 10000.;
+        (0..10000)
+            .map(|i| {
+                let r = (i as f64 + 0.5) * dr;
+                let density = 3. * r * r / a.powi(3) * (1. - 0.75 * r / a + (r / a).powi(3) / 16.);
+                let cos = (d * d - 3.5 * 3.5 - r * r) / (7. * r);
+                dr * density * (1. + cos.clamp(-1., 1.)) / 2.
+            })
+            .sum::<f64>()
+    };
+    let hard = 1. - cdf(3.);
+    let z = hard + (1_f64.exp() - 1.) * (cdf(4.) - cdf(3.));
+    assert!((v["log_hard"].as_f64().unwrap() - hard.ln()).abs() < 0.035);
+    assert!((v["log_z"].as_f64().unwrap() - z.ln()).abs() < 0.05);
+}
+
+#[test]
+fn fixed_interface_residual_is_normalized_and_symmetric() {
+    let shape: Shape = serde_json::from_str(
+        r#"{"volume":14,"atoms":[{"center":[0,0,0],"radius":1.5}],"atom_names":[["ALA",1,"CA"]]}"#,
+    )
+    .unwrap();
+    let mut chem = ChemistryModel::default();
+    chem.endpoint_weights.insert("C".into(), [0.; 2]);
+    chem.endpoint_mayer = true;
+    chem.interface_weights = vec![vec![1.; 4]; 6];
+    chem.interface_residual = vec![vec![0.; 4]; 6];
+    chem.interface_residual[0][2] = 3.;
+    chem.prepare_endpoints(&shape).unwrap();
+    for (x, y) in [(0., 3.8), (3.8, 0.)] {
+        assert_eq!(chem.pair_energy(&[[0.; 3]], 5., pose(x), pose(y)), -1.5);
+    }
+    chem.interface_residual[0].pop();
+    assert!(chem.prepare_endpoints(&shape).is_err());
+}
+
+#[test]
+fn field_counts_the_same_atom_on_both_monomers_and_matches_only_contacts() {
+    let shape: Shape = serde_json::from_str(
+        r#"{"volume":14,"atoms":[{"center":[0,0,0],"radius":1.5}],"atom_names":[["ALA",1,"CA"]]}"#,
+    )
+    .unwrap();
+    let mut chem = ChemistryModel::default();
+    chem.endpoint_weights.insert("C".into(), [0.; 2]);
+    chem.endpoint_mayer = true;
+    chem.interface_weights = vec![vec![1.; 4]; 6];
+    chem.interface_field = vec![1.5];
+    chem.interface_offset = 0.25;
+    chem.prepare_endpoints(&shape).unwrap();
+    let energy = |x| chem.pair_energy(&[[0.; 3]], 5., pose(0.), pose(x));
+    assert_eq!(energy(3.8), -1.25);
+    assert_eq!(energy(4.1), 0.);
+    chem.interface_field.push(1.);
+    assert!(chem.prepare_endpoints(&shape).is_err());
+}
+
 fn build_fixed(poses: Vec<Pose>, weight: f64, fixed: Vec<bool>) -> MorphMc {
     let shape: Shape = serde_json::from_str(
         r#"{"volume":14,"atoms":[{"center":[0,0,0],"radius":1.5}],"atom_names":[["ALA",1,"CA"]]}"#,

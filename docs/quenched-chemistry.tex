@@ -1,0 +1,652 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=1in]{geometry}
+\newcommand{\E}{\mathbb E}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\B}{\mathrm{B1}}
+\title{Quenched uncertainty in protein crystal contacts}
+\author{Inductive crystallization experiments}
+\date{}
+\begin{document}
+\maketitle
+
+\section{What is random?}
+Consider identical monomers at fixed solution conditions. Let $X$ denote
+their poses and $e$ a contacting pair. The reference energy $H_\B$ includes
+hard exclusion, the frozen B1 chemistry and its existing junctions.
+Only the new residual is pairwise. In units of $k_BT$, set
+\[
+ \beta H_w(X)=\beta H_\B(X)-w^\top F(X),\qquad
+ F(X)=\sum_{e\in E(X)}\phi(e),\qquad w=m+Lz,\quad z\sim N(0,I).
+\]
+The residual log Boltzmann weights form a finite-rank Gaussian process with
+kernel $k(e,f)=\phi(e)^\top LL^\top\phi(f)$. A draw fixes a function
+on all possible interfaces, not an independent number for each molecule
+pair. In particular, two copies of a contact have the same correction.
+This is a model of epistemic uncertainty, analogous to quenched disorder.
+It is not a claim of physical sample-to-sample disorder in a pure protein.
+Thermal randomness at fixed $w$ is aleatoric. A solvent or internal state
+that equilibrates with $X$ would require its own physical measure.
+
+\section{Two orders of integration}
+Write $b_w(X)=\exp[-\beta H_w(X)]$, $Z_w=\int b_w(X)\,dX$, and
+$\pi_w=b_w/Z_w$, with positive finite normalizers. Let $p$ be the
+distribution of $w$ inferred from training data alone. For a new system
+the predictive and annealed measures are
+\[
+ \pi_Q(X)=\E_p[\pi_w(X)],\qquad
+ \pi_A(X)=\frac{\E_p[b_w(X)]}{\E_p[Z_w]}
+         =\E_p\!\left[\frac{Z_w}{\E_p[Z_w]}\pi_w(X)\right].
+\]
+The second formula weights draws by how much configuration volume they
+stabilize, even when that volume is amorphous. It is not a Bayesian
+prediction under $p$. Likewise the quenched free energy
+$-k_BT\E_p\log Z_w$ is not the annealed $-k_BT\log\E_p Z_w$.
+
+If $K_w$ satisfies detailed balance for $b_w$, multiplication by
+$p(w)/Z_w$ preserves the flow equality for fixed $w$. The joint kernel
+that keeps $w$ fixed is reversible but does not mix across draws. Average
+separately equilibrated runs with equal weight for independent samples
+from $p$; redrawing $w$ at each trial is not this procedure. In a short
+fragment release, we instead average finite-time observables from
+matched initial conditions. These are not equilibrium estimates.
+
+For a binary registration indicator $Y$ let $q_w=P(Y=1\mid w)$,
+$\bar q=\E_p q_w$. Then
+\[
+ \bar q(1-\bar q)=\underbrace{\E_p[q_w(1-q_w)]}_{\text{within draw}}
+                    +\underbrace{\Var_p(q_w)}_{\text{between draws}}.
+\]
+This decomposition is conditional on the representation, fitted prior
+and numerical pose bank. It omits model misspecification and quadrature error.
+
+\section{Why annealing looks like a repeat force}
+The Gaussian moment generating function gives
+\[
+ \log\E_p b_w(X)=-\beta H_\B(X)+m^\top F(X)
+     +\tfrac12\|L^\top F(X)\|^2,\qquad
+ \|L^\top F(X)\|^2=\sum_{e,f\in E(X)} k(e,f).
+\]
+The ordered pairs of edges involve two, three or four particles. For $n$
+identical interfaces of variance $v$, the log bonus is $vn^2/2$;
+subtracting the single-interface corrections leaves $vn(n-1)/2$.
+At fixed $w$ the energy of those copies is instead linear in $n$.
+This distinguishes a covariance effect from a physical four-body force.
+The earlier local repeat score restricts the sum to connected paths and
+maximizes over directions. Neither a positive semidefinite covariance
+nor an exact marginalization is implied by that score.
+
+In particular, for insertion into a fixed environment with features $F_0$,
+the full annealed log increment beyond the mean would be
+\[
+ (L^\top F_0)^\top L^\top\Delta F+\tfrac12\|L^\top\Delta F\|^2 .
+\]
+Our site diagnostic anneals \emph{only the insertion weights}, i.e.\ it
+uses the second term alone. It is not the global annealed crystal model.
+In the quenched calculation the common environment weight cancels before
+averaging. The environment is externally fixed, not evidence used to
+update $p$.
+
+\section{Does a repeat effect survive normalization?}
+There is a useful distinction between a typical draw and the predictive
+mixture. On a finite configuration space with fixed support, replace
+$L$ by $\sqrt{t}L$ and put $\Sigma=LL^\top$. At $w=m$ write
+$\mu=\E_{\pi_m} F$ and $C=\operatorname{Cov}_{\pi_m} F$. Differentiating
+the normalized Gibbs law gives
+\[
+ \nabla_w\log\pi_w(X)\big|_m=F(X)-\mu,\qquad
+ \nabla_w^2\log\pi_w(X)\big|_m=-C .
+\]
+Taylor expanding the probability (not its logarithm), taking the Gaussian
+expectation and then taking the logarithm yields
+\[
+ \log\frac{\pi_Q^{(t)}(X)}{\pi_m(X)}
+ =\frac{t}{2}\left[
+ (F(X)-\mu)^\top\Sigma(F(X)-\mu)
+ -\operatorname{tr}(\Sigma C)\right]+O(t^2).
+\]
+Odd moments vanish; bounded fourth derivatives suffice on finite support.
+The bracket has zero expectation under $\pi_m$. Unlike the annealed
+bonus this rewards deviations from the typical feature sum in either
+direction. It need not favor a crystal over a disordered phase. The
+expansion is not uniform in system size and is not an interaction to
+insert into the sampler.
+
+\section{Contrastive pilot}
+For $n$ atom contacts, encode channel counts divided by $1+n$ in one of
+six extent bins $\min(5,\lfloor\log_2 n\rfloor)$. The 112 channels encode
+unordered atom types, distance shell and sharing of an atom; the resulting
+672 coefficients are common to all proteins. The B1 offset retains recipe
+dependence. For each observed native interface compare the 32 highest
+B1-scoring decoys in its physical bank. For comparison $i$, let $d_i$
+be native minus decoy features and $a_i$ the corresponding B1 log-weight
+difference. With unit Gaussian prior and $c_i$ training structures in
+the sequence cluster, minimize
+\[
+ J(w)=\tfrac12 w^\top w+
+ \sum_i \frac{\log(1+\exp[-a_i-d_i^\top w])}{32c_i}.
+\]
+For $m=\arg\min J$, $s_i=(1+\exp[-a_i-d_i^\top m])^{-1}$,
+\[
+ LL^\top=\left[I+\sum_i
+ \frac{s_i(1-s_i)}{32c_i}d_i d_i^\top\right]^{-1}.
+\]
+This is a Laplace approximation to a weighted ranking pseudo-posterior,
+not calibrated experimental uncertainty. The B1 offset was fitted on
+related training data. A direction orthogonal to every $d_i$ retains
+its prior: rankings alone cannot identify a common binding offset.
+
+For sampled surface pose $j$ with B1 log importance weight $\ell_j$
+including activity, use $t_j(w)=\ell_j+w^\top\Delta F_j$. Normalize
+over registered poses $R$, alternatives and the empty site:
+\[
+ q_w=\frac{\sum_{j\in R}\exp t_j(w)}{1+\sum_j\exp t_j(w)}.
+\]
+The empirical predictive probability averages $q_w$ over 256 common
+draws. The zero-mean covariance control replaces $m$ by zero at fixed $L$.
+Native poses define the diagnostic and training labels, never the
+pair feature map used during dynamics.
+
+\section{Aeolotopic extension: a shared monomer surface field}
+For each monomer atom $i$ draw $z_i\sim N(0,1)$ independently, once
+per protein and realization, independently of the universal GP. Every
+copy of that monomer uses the same vector. For the atom contact list
+$A_e$ of interface $e$, let
+\[
+ a_i(e)=\sum_{(j,k)\in A_e}(\mathbf1_{i=j}+\mathbf1_{i=k}),\qquad
+ h(e)=a(e)/\|a(e)\|_2,\qquad g(e)=z^\top h(e).
+\]
+Both sides of an interface contribute to the same atom index, so that
+exchanging the molecules has no effect. Before calibration,
+$\Var g(e)=1$ and $\operatorname{Cov}(g(e),g(f))=h(e)^\top h(f)$.
+Interfaces using disjoint patches are uncorrelated in this field even
+if the chemical type counts coincide. An identical incidence vector
+always gives the same correction; the field does not distinguish
+partners at fixed incidence. This extra component is a prior, not an
+inferred preference for native contacts.
+
+Let $b(e)$ denote the B1 pair weight and $r(e)$ the trial log correction
+(universal draw alone or universal draw plus $g$). On a common uniform
+sample of sterically valid contacting poses $S$, add the constant $c$
+to the dimensionless trial contact energy:
+\[
+ c=\log\frac{\sum_{e\in S} b(e)\exp r(e)}{\sum_{e\in S} b(e)},\qquad
+ b'(e)=b(e)\exp(r(e)-c).
+\]
+Thus $\sum_S b'=\sum_S b$, and the empirical pair Mayer integral is
+unchanged because hard overlaps and noncontacts are unchanged.
+Check the weight ratio again on independent poses: sample equality does
+not imply equality of the continuous integrals. The calibration itself
+depends on the random draw, so the adjusted correction is no longer
+generally Gaussian. For $p_e=b(e)/\sum_S b$, Jensen's inequality gives
+\[
+ \sum_{e\in S}p_e(r(e)-c)\leq 0 .
+\]
+In particular, introducing surface heterogeneity does not imply that
+preselected crystal contacts gain affinity. Increasing retention would
+require favorable alignment with the crystal, kinetic effects, or other
+collective consequences of the changed interaction landscape.
+
+\section{Selection of favorable contacts versus selection of a lattice}
+For a fixed realization, condition the uniform relative-pose measure
+$\nu$ on sterically admissible contacts. Write $u$ for the full
+dimensionless pair energy and $A=\{u\leq u_*\}$ for its low-energy tail.
+For an isolated pair at equilibrium the odds are
+\[
+ \frac{P_w(A)}{P_w(A^c)}
+ =\frac{\nu(A)}{\nu(A^c)}
+ \frac{\E_\nu[\exp(-u)\mid A]}{\E_\nu[\exp(-u)\mid A^c]}.
+\]
+The last ratio is at least one when both sets have positive measure.
+This is selection within one realization, not annealing over chemistry.
+The contact offset cancels from these odds. In an aggregate, the
+available volume and interactions of other neighbors can change them.
+
+For a finite trajectory, define episode $i$ as a maximal uninterrupted
+sequence of saved frames with the same two bodies in contact. Let $L_i$
+be its observed length, $A_i$ its initial tail indicator and $Y_i$ its
+number of tail observations. With $q$ the fraction of episodes starting
+in the tail, the excess over initial occupancy is exactly
+\[
+ \frac{\sum_i Y_i}{\sum_i L_i}-q =
+ \underbrace{\frac{\sum_i L_i(A_i-q)}{\sum_i L_i}}_{\text{length weighting}}
+ +\underbrace{\frac{\sum_i(Y_i-L_iA_i)}{\sum_i L_i}}_{\text{net change within episodes}}.
+\]
+This bookkeeping identity requires no stationarity. It is not a causal
+separation of association and dissociation rates. Breaks and rebindings
+between saved frames are invisible. A compatible ordered network
+requires additional selection: favored relative transforms must fit on
+the same monomer without clashes and their products must close around
+loops. Pair enrichment alone does not establish that compatibility.
+
+\section{A direct packing selection test}
+Let $n_i$ count occurrences of interface class $i$ in a packing, with
+$M=\sum_i n_i$. For independent unit-variance class energies the
+variance across realizations of the mean energy per edge is
+\[
+  \frac{\sum_i n_i^2}{M^2}.
+\]
+Replicating all counts by the same factor leaves this variance unchanged.
+In the actual GP the numerator is instead $n^\top K n$, with covariance
+matrix $K$ for the uncalibrated residual. Neither independence of classes
+nor independence of competing lattices is implied. Equal edge counts
+make the draw-dependent contact offset irrelevant to ranking.
+
+For a common bank $\mathcal P$ of valid packings choose
+$P_w=\arg\min_{P\in\mathcal P} U^{\rm pair}_w(P)$. For any control
+$Q_w$ from the same bank, even one selected using another field,
+\[
+ \E_w U^{\rm pair}_w(P_w)\leq\E_w U^{\rm pair}_w(Q_w).
+\]
+This automatic energy gain is not evidence of stabilization. The
+experimental contrast is instead the paired difference in retained
+original edges after unconstrained release under the same $w$.
+The release includes the B1 junctions omitted from the ranking.
+Comparing the matching field with an independent field at fixed
+universal weights controls for shared chemistry and the geometry of
+the bank. No proposed lattice is held fixed by the dynamics.
+
+\section{Finite-temperature packing selection}
+At fixed energy $u$ on accessible pose volume $a$ (zero Boltzmann
+weight elsewhere), a cell contributes $u-\log a$ to dimensionless
+free energy. It beats another cell of energy $v$ and volume $b$ precisely
+when $u-v<\log(a/b)$. A deep minimum need not win.
+
+For a finite packing $P=(g_i)$, independently displace one site at a
+time by $\xi=(t,R)$ in its monomer frame. Let $\mu$ be the product of
+uniform translation in a ball of radius $0.75$~\AA{} and normalized Haar
+measure in a rotation cap of $3^\circ$. With all other sites frozen, set
+\[
+ e_i(\xi)=\tfrac12\sum_{j\ne i}u_w(g_i\xi,g_j),\quad
+ Z_i=\int \mathbf 1_{\rm valid}(\xi)e^{-e_i(\xi)}\,d\mu(\xi),\quad
+ \beta F_{\rm cell}(P)=-\sum_i\log Z_i .
+\]
+Here $u_w$ is the dimensionless pair energy of the actual realization.
+Half allocation recovers exactly the static pair sum at zero displacement.
+All fragment neighbors, including those initially out of contact, enter
+the steric check. This is a product of independent cell integrals, not
+the joint crystal partition function. Neighbor motion, correlations and
+junction energies are absent from the ranking; the unconstrained release
+restores them. The cutoffs define a local basin rather than a physical
+constraint on the released system.
+
+For sampling, mix $\mu$ with probability $3/4$ and a cap shrunk by
+$s=1/5$ in translation and angle with probability $1/4$. For rotation
+angle cutoff $\alpha$ in radians the narrow volume fraction is
+\[
+ f=s^3\frac{s\alpha-\sin(s\alpha)}{\alpha-\sin\alpha}.
+\]
+Divide each Boltzmann weight by $3/4+\mathbf 1_{\rm narrow}/(4f)$.
+Overlaps contribute zero, not missing data. Use two independently
+scrambled Sobol blocks and pool the weights before taking logarithms.
+Agreement of block winners is a numerical check, not an independent
+biological validation.
+
+\section{Collective motion and a field crossover}
+For each original edge $ij$ jointly displace the two molecules. With
+$u_{ij}(\xi,\eta)=u_w(g_i\xi,g_j\eta)$ the dimensionless energy is
+\[
+ E_{ij}=u_{ij}(\xi,\eta)
+ +\tfrac12\sum_{k\ne i,j}
+ [u_{ik}(\xi,1)+u_{jk}(\eta,1)].
+\]
+Test hard exclusion at the displaced pair, not against its two former
+positions. A common translation can be allowed even when either move
+alone would overlap. The remaining neighbors stay frozen. Define
+$F_{ij}=-\log\int e^{-E_{ij}}\,d\mu(\xi)d\mu(\eta)$, giving invalid
+poses weight zero. For the six-neighbor lattice cut, with original
+degrees $d_i$ and singleton scores $F_i=-\log Z_i$, use
+\[
+ F_2=\frac{\sum_{ij\in E}F_{ij}+\sum_i(6-d_i)F_i}{6}
+ =\sum_i F_i+\tfrac16\sum_{ij\in E}(F_{ij}-F_i-F_j).
+\]
+This fractional cover is exact for the static pair sum: at zero
+displacement each internal bond receives its two halves. The correction
+vanishes if the dimer integral factorizes into its two original cells.
+It is a local score, not a bound on the true free energy. Different
+dimers overlap and cannot generally realize their best motions together.
+Each joint sample uses two disjoint seven-coordinate projections of
+one scrambled Sobol point, with the product importance weight.
+
+Hold the universal coefficients fixed. Let $P_a,P_b$ minimize $F_2$
+under two independent frozen atom fields and $R_{ij}$ be retention for
+$P_i$ released under field $j$. Measure
+\[
+ D=\tfrac12(R_{aa}+R_{bb}-R_{ab}-R_{ba}).
+\]
+Any additive packing and Hamiltonian main effects cancel. A positive
+$D$ indicates a matching advantage, not necessarily stabilization:
+the wrong field might just destabilize a packing. Compare the matched
+diagonal separately with $(R_{a0}+R_{b0})/2$ for the same packings
+without atom disorder, and with $R_{00}$ for a reoptimized no-field
+control. Index 0 retains the shared GP realization. Offsets are
+calibrated per Hamiltonian, so a field here includes its offset.
+Neither selection nor the crossover identity guarantees positive $D$.
+
+\section{Competing finite basins under one realization}
+For a labeled reference $P$ use the product of normalized local pose
+measures from the cell calculation, but evaluate the energy of the
+\emph{whole displaced fragment} $X=(g_i\xi_i)_{i=1}^N$. Let $H(X)$
+indicate absence of hard overlaps, and $U_w$ include all contact
+energies, offsets and all three-body junctions. Define
+\[
+ Z_{P,w}(t)=\int H(X)\exp[-tU_w(X)]\prod_i d\mu(\xi_i),
+ \qquad f_{P,w}=-N^{-1}\log Z_{P,w}(1).
+\]
+Caps have equal volume for both structures; normalizing them cancels
+in differences at fixed $N$. Relative positions and orientations are
+not fixed, and contacts may appear or vanish. This is a restricted
+integral around a labeled structure, not the partition function of all
+states having a specified order parameter.
+
+First construct the hard ensemble sequentially. For each parent propose
+$K=4$ independent uniform cap draws for the next site, retain one
+uniformly among the $V$ valid draws, and weight the parent by $V/K$.
+When $V=0$ the contribution is zero. Conditional on the trials the
+weighted expectation of any observable of the child is
+$K^{-1}\sum_j H_j h(X_j)$, so forbidden insertions reduce the mass.
+Use systematic resampling after each insertion. The product of mean
+weights estimates $Z(0)$. Then temper the chemistry using
+\[
+ \frac{Z(t+\delta)}{Z(t)}
+ =\E_{P,w,t}[\exp(-\delta U_w)],\qquad \delta=1/16.
+\]
+At each step multiply by the population mean incremental weight,
+resample, and visit all sites in random order. Propose from each
+site's original cap and accept a valid proposal with probability
+$\min(1,\exp[-(t+\delta)\Delta U_w])$. The proposal is independent
+of the old pose with respect to the cap measure. All other sites keep
+their current displaced poses; the energy difference includes junctions
+at neighboring sites. Average independent estimates of $Z$ before
+taking the logarithm, not across disorder realizations. Finite-population
+error can bias the log estimate even for unbiased mass estimates.
+
+For crystal and aggregate references $(C_s,A_s)$ chosen under selector
+$s$, define the crystal advantage and its field response by
+\[
+ G_{sw}=\frac1N\log\frac{Z_{C_s,w}(1)}{Z_{A_s,w}(1)},\qquad
+ G_{sw}-G_{s0}=\frac1N\log
+ \frac{Z_{C_s,w}(1)/Z_{C_s,0}(1)}{Z_{A_s,w}(1)/Z_{A_s,0}(1)} .
+\]
+A positive response requires a larger multiplicative gain for the
+crystal, not just a favorable crystal energy. Keeping $s$ fixed separates
+that response from reselecting both structures. When comparing matched
+versus swapped fields, apply the earlier crossover to $G$ instead of
+retention. The reference 0 still includes the common universal GP draw.
+
+If there were $M$ disjoint aggregate basins of the same mass as the
+one tested, the advantage over their union would be
+$G_{sw}-N^{-1}\log M$. In general their masses must be summed with
+overlap and labeling handled consistently. Neither this multiplicity
+nor the crystal's multiplicity, bulk chemical potentials, or interfacial
+costs are estimated here. A positive local gap need not imply growth.
+
+\section{From quenched packing selection to configurational entropy}
+The hard monomer shape constrains which interfaces can coexist. A
+solvation baseline can supply cohesion; the chemistry residual selects
+among accessible arrangements. In the present hard-shape experiments
+there is no explicit solvation term. The atom field is fixed in the
+monomer frame, identical on all copies: the molecules are not a mixture
+of different species. This is a model of aeolotropy, not evidence that
+the fitted uncertainty is the actual disorder of a protein.
+
+For $M$ edges in a fixed packing, suppose $q$ statistically independent
+interface classes of variance $\sigma^2$ have multiplicities $n_j$.
+Then
+\[
+ \operatorname{sd}_w(\delta H/M)
+ =\sigma\frac{\sqrt{\sum_j n_j^2}}{M}
+ =\begin{cases}
+ \sigma/\sqrt M &\text{all distinct},\\
+ \sigma/\sqrt q &\text{equal multiplicities}.
+ \end{cases}
+\]
+Thus an unusual contact can contribute extensively if it tiles space.
+It can be unusually bad as well as unusually good. Correlated classes
+and selection among exponentially many amorphous arrangements invalidate
+an inference from this fixed-structure variance to phase stability.
+The annealed covariance bonus derived above is not a force in the
+quenched experiment.
+
+In the seedless universal-GP assay the favorable tail occupied 5.15\%
+of dilute contact poses but 30.94\% of occupied contacts. Favorable
+contacts persisted and interfaces could move into the tail. This did
+not produce a crystal. In the crossed-field assay both atom fields chose
+different P1 packings for all twelve proteins; matching the field increased
+300-sweep retention from 16.2\% to 18.5\% versus swapping, but universal
+selection and release gave 20.8\%. In the eight-body joint integral
+the matched crystal advantage was $3.11\,k_BT$ per molecule for cubes
+with twelve contacts versus aggregates with seven to nine. Equalizing
+initial edge count by changing the crystalline cut reduced it to
+$0.64\,k_BT$, compared with $0.68\,k_BT$ for universal chemistry.
+Matching versus swapping still improved the gap by $0.22\,k_BT$.
+These are local and finite-time results, not evidence for a bulk phase.
+
+\subsection{Entropy inside and between basins}
+Fix the Hamiltonian realization before doing any counting. Partition a
+phase into disjoint basins $\alpha$, quotienting out physically redundant
+rigid motions and permutations, or accounting for their measures
+consistently. Restore energy units here. With
+$F_\alpha=-k_BT\log Z_\alpha$ and $p_\alpha=Z_\alpha/\sum_\gamma Z_\gamma$,
+\[
+ F=-k_BT\log\sum_\alpha e^{-\beta F_\alpha}
+   =\sum_\alpha p_\alpha F_\alpha-TS_{\rm conf},\qquad
+ S_{\rm conf}=-k_B\sum_\alpha p_\alpha\log p_\alpha .
+\]
+The identity follows by substituting $\log p_\alpha=-\beta(F_\alpha-F)$.
+Translations, rotations and collective vibrations \emph{within} a basin
+are already in $F_\alpha$. The second term counts the statistical
+diversity of \emph{different} basins, not time spent vibrating in one.
+It depends on the basin definition. Crystal polymorphs, stacking choices
+and defects may also contribute. For aggregate A and crystal C,
+\[
+ \frac{F_A-F_C}{N}=
+ \frac{\langle F_\alpha\rangle_A-\langle F_\alpha\rangle_C}{N}
+ -\frac{T}{N}(S_{{\rm conf},A}-S_{{\rm conf},C}).
+\]
+For equal-mass basins the entropy difference alone erases a $0.64\,k_BT$
+per-molecule advantage if the ratio of counts exceeds
+$\exp(0.64N)$, about $1.90^N$. This is a scale estimate, not a measured
+count or an assumption of independent choices at each site.
+
+If the number of basins near free energy density $f$ grows as
+$\exp[N\Sigma(f)]$, the large-$N$ Laplace principle gives
+\[
+ Z\simeq\int df\,e^{N[\Sigma(f)-\beta f]},\qquad
+ f_{\rm eq}=\inf_f\{f-k_BT\Sigma(f)\}.
+\]
+In a quenched calculation apply this argument separately to each field,
+then average free energies, not partition functions. A favorable chemical
+patch can restrict the remaining compatible partners. If repetition
+allows a periodic packing to satisfy those constraints more easily,
+the aggregate may lose more configurational entropy than the crystal.
+The competing possibility is a landscape rich in frustrated traps,
+or an even stronger concentration onto a few crystalline packings.
+Weakly selective aggregation, intermediate crystallization and strong
+kinetic arrest are hypotheses to test, not a phase diagram derived
+from the variance formula. Slow relaxation alone does not measure
+equilibrium complexity.
+
+\subsection{What two replicas measure}
+Use independent equilibrium copies $X,Y$ in the same phase under the
+same frozen field. Let $Q$ be an overlap invariant to relabeling and
+global rigid motion. Couple the copies with energy $-\epsilon N Q$ and
+write $h=\beta\epsilon N$. For a fixed equilibrium reference $X$,
+\[
+ L_X(h)=\log\E_{Y|w} e^{hQ(X,Y)},\quad
+ L_{\rm ref}(h)=\E_{X|w} L_X(h),\quad
+ L_{\rm sym}(h)=\log\E_{X|w} e^{L_X(h)} .
+\]
+Derivatives with respect to $h$ are the corresponding mean overlaps;
+Jensen gives $L_{\rm ref}\le L_{\rm sym}$. A Franz--Parisi constrained
+cost for an overlap bin $B$ is
+$-k_BT\,\E_X\log P_Y[Q(X,Y)\in B]/N$ up to a common additive constant.
+It keeps the reference distribution unchanged. In contrast a symmetric
+coupling also reweights the reference. Averaging over references and
+averaging over frozen chemical fields are distinct operations.
+
+For the ideal basin overlap $Q_{\alpha\gamma}=\mathbf 1_{\alpha=\gamma}$
+the high-overlap costs have an exact interpretation:
+\[
+ \begin{aligned}
+ L_{\rm ref}(h)&=\sum_\alpha p_\alpha
+       \log[1+(e^h-1)p_\alpha],\\
+ L_{\rm sym}(h)&=\log[1+(e^h-1)\sum_\alpha p_\alpha^2],\\
+ \lim_{h\to\infty}(h-L_{\rm ref})&=S_{\rm conf}/k_B,\qquad
+ \lim_{h\to\infty}(h-L_{\rm sym})=-\log\sum_\alpha p_\alpha^2 .
+ \end{aligned}
+\]
+The latter is the order-two R\'enyi entropy, not generally the Shannon
+entropy. A structural threshold that combines basins or resolves
+vibrations need not give either identity. A finite library with $K$
+states has $S_{\rm conf}/(Nk_B)\le\log K/N$; normalizing the library
+cannot recover the number of unseen basins. Increasing disorder supports
+the proposed entropy mechanism only if it reduces the aggregate-minus-
+crystal entropy difference at controlled dilute association, not merely
+if the aggregate entropy decreases.
+
+\subsection{A finite structural overlap experiment}
+For a first test keep the candidate structures fixed as $\sigma$ varies;
+otherwise a change of the search procedure could masquerade as an
+entropy change. Within each family take $K=16$ eight-body references
+with seven initial contacts. One family consists of cuts of P1 lattices,
+the other of connected nonrepeating trees from seedless trajectories.
+Neither is selected by the new atom fields. Integrate the complete
+interacting fragments inside the same caps as above. The measure is a
+finite library of labeled neighborhoods with the same prior measure
+per cap product. It is not a uniform draw over possible packings.
+
+For references $X,Y$, write the poses relative to an anchor $i$ as
+$(x_{ik},R_{ik})=g_i^{-1}g_k$. For every pair of anchors $i,j$,
+form a bipartite graph linking sites $k,l$ if
+\[
+ \begin{split}
+ \|x_{ik}-y_{jl}\| &\le 4r+
+  2\sin\alpha\,\min(\|x_{ik}\|,\|y_{jl}\|),\\
+ d_{\rm rot}(R_{ik},S_{jl}) &\le 4\alpha,
+ \end{split}
+\]
+where $r=0.75$~\AA{}, $\alpha=3^\circ$ and $d_{\rm rot}$ is the
+geodesic rotation angle. Define $Q$ as the maximum cardinality of a
+one-to-one matching over anchor pairs divided by $N$. The score is
+unchanged by global rigid motion and permutation. If two cap products
+intersect modulo those symmetries, each relative vector can change by
+two translation radii in each structure and the two anchor frames can
+differ by at most $2\alpha$. The lever-arm bound follows from the
+rotation chord, and the four orientations give the angular bound.
+Hence intersection requires $Q=1$. Reject such pairs conservatively;
+the converse need not hold.
+
+Use the reference score as a constant on each pair of neighborhoods.
+The replica sums then reduce to finite matrix operations, with all
+intracap fluctuations included through $Z_i$. This is a coupled
+\emph{basin} model, not an unconstrained molecular overlap potential.
+For the reference-constrained calculation use $Q=1$ for exact state
+identity, and $Q\ge 3/4$ as a coarser sensitivity check. With
+$s_D=S_{{\rm conf},D}/(Nk_B)$ the entropy contribution to the change
+in the dimensionless crystal advantage is
+\[
+ \Delta_{\rm ent}(\sigma)
+ = [s_C(\sigma)-s_A(\sigma)]-[s_C(0)-s_A(0)] .
+\]
+Positive values support preferential loss of aggregate entropy.
+Compute this within each frozen field before averaging. The largest
+entropy of either library is $\log(16)/8=0.347$ per molecule, so
+these libraries cannot by themselves resolve a multiplicity penalty
+as large as $0.64$. Their purpose is to measure reweighting, not to
+extrapolate the bulk count.
+
+\subsection{Results: concentration versus reselection}
+Use the same twelve proteins as in the crossover. Hold the universal
+GP draw fixed. Scale each of two new monomer fields and recalibrate
+the contact offset at each amplitude to the same dilute fit-bank
+weight. The values below are averages over fields within proteins
+and then over proteins. Let $G=(\log Z_C-\log Z_A)/N$ now use the
+\emph{sum} of the sixteen masses in each library, rather than one
+reference in each. Here and below changes are relative to $\sigma=0$.
+\[
+\begin{array}{c|rr|rrr}
+\sigma & s_A & s_C & G & \Delta G & \Delta_{\rm ent}\\ \hline
+0   &0.214&0.188&-0.048& 0     & 0\\
+0.5 &0.174&0.159&-0.016& 0.032 & 0.011\\
+1   &0.144&0.115& 0.121& 0.169 &-0.004\\
+1.5 &0.122&0.082& 0.290& 0.338 &-0.014
+\end{array}
+\]
+Both families concentrate. At $\sigma=1$, the paired protein bootstrap
+95\% interval for $\Delta_{\rm ent}$ is $[-0.046,0.043]$, and for
+$\Delta G$ it is $[0.061,0.273]$. No amplitude gives a clear
+preferential loss of aggregate entropy. The high-overlap reference
+cost with $Q\ge3/4$ gives the same qualitative conclusion.
+By contrast, for two uncoupled copies of the crystal library at
+$\sigma=1$, the probability of the same basin is 0.553 with a shared
+field but 0.139 with independent fields. For aggregates these numbers
+are 0.478 and 0.229. The selected states depend on the realization.
+
+To separate concentration from a change in \emph{which} basins carry
+weight, write $\ell_i^\sigma=\log Z_i^\sigma$ and
+$L^\sigma=\log\sum_i Z_i^\sigma$. Substituting
+$\log p_i^\sigma=\ell_i^\sigma-L^\sigma$ gives the exact identity
+\[
+ \frac{L^\sigma-L^0}{N}
+ =\underbrace{\frac1N\sum_i p_i^0(\ell_i^\sigma-\ell_i^0)}
+                 _{\text{baseline occupancies held fixed}}
+ +\underbrace{\frac1N D_{\rm KL}(p^0\Vert p^\sigma)}
+                 _{\text{gain from reweighting}} .
+\]
+The second term is nonnegative for each family, but its difference
+between families can have either sign. It is not an extra term to add
+to the preceding entropy decomposition. Even two distributions with
+identical Shannon entropy can favor entirely different structures.
+
+At $\sigma=1$ fixed occupancies give $-0.3541$ for the crystal and
+$-0.3381$ for the aggregate. Reweighting recovers $0.3555$ and $0.1708$,
+respectively. Thus $\Delta G=-0.016+0.185$: the crystalline library
+can better compensate for the loss of its original favorable contacts.
+The net crystal mass is nearly unchanged on the log scale; it is the
+aggregate library that loses relative weight. This is consistent with
+selection among repeatable interfaces, not a demonstration that
+repetition caused the difference.
+
+The aggregates came from trajectories without the new atom fields,
+whereas P1 candidates were generated geometrically. Missing field-adapted
+aggregates could change the comparison. The initial edge counts match,
+not the distribution of contacts after displacement. On independent
+dilute poses the weight ratio to the baseline ranged from 0.71 to 1.16
+at $\sigma=1$ and 0.47 to 1.74 at 1.5. The intervals condition on this
+library and these fields. Neither the sign change of $G$ nor the
+overlap response establishes a thermodynamic transition.
+
+\section{Formal scope}
+\raggedright
+The file \texttt{ReversibleSampling/Quenched.lean} contains twenty-seven
+results. The theorems \texttt{normalized},
+\texttt{annealed\_tilt}, \texttt{joint\_balance} and
+\texttt{total\_variance} prove the finite-sum identities above.
+\texttt{variance} proves the feature expansion;
+\texttt{gaussian\_bonus} and \texttt{repeat\_excess} use the real
+Gaussian moment generating function. Theorems \texttt{field\_norm},
+\texttt{match\_mass} and \texttt{mean\_shift} establish the unit norm,
+finite-sample matching and mean log-correction inequality.
+The results \texttt{tail\_enrichment} and \texttt{episode\_decomposition}
+prove the finite cross-multiplied weight inequality and episode identity.
+Theorems \texttt{selection\_gain} and \texttt{repeated\_variance}
+establish the finite weighted selection inequality and invariance of
+the independent-class variance expression under replication.
+Theorems \texttt{cell\_factorization}, \texttt{cell\_static} and
+\texttt{basin\_tradeoff} prove the log-product formula, static bond
+counting and the constant-basin comparison.
+\texttt{dimer\_cover} proves static counting given the incidence sum;
+\texttt{crossed\_interaction} proves cancellation of additive effects.
+Theorems \texttt{basin\_bridge}, \texttt{basin\_cycle} and
+\texttt{basin\_multiplicity} prove the finite tempering identity,
+relative selectivity criterion and equal-mass multiplicity correction.
+\texttt{basin\_entropy}, \texttt{reference\_replica} and
+\texttt{symmetric\_replica} prove the finite basin decomposition and
+the conditional and joint generating functions for exact basin equality.
+\texttt{redistribution} proves the fixed-occupancy split in log
+variables and \texttt{redistribution\_nonneg} proves nonnegativity
+of the finite relative entropy for positive equal-mass weights.
+These proofs do not certify the weak-disorder expansion, the
+statistical assumptions, numerical optimizer, equilibration or Rust code.
+\end{document}

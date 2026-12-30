@@ -68,6 +68,15 @@ pub struct ChemistryModel {
     /// Positive Boltzmann factors by extent, unordered atom pair, shell and shared atom.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interface_weights: Vec<Vec<f64>>,
+    /// Fixed log-Boltzmann residual on the same normalized histogram as interface_weights.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interface_residual: Vec<Vec<f64>>,
+    /// One quenched surface field, indexed in the monomer's atom order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interface_field: Vec<f64>,
+    /// Constant in kT per contacting pair, for dilute association matching.
+    #[serde(default)]
+    pub interface_offset: f64,
     #[serde(skip)]
     pub interface_types: Vec<usize>,
     #[serde(default)]
@@ -521,6 +530,26 @@ impl ChemistryModel {
         self.endpoint_atoms.clear();
         self.endpoint_roles.clear();
         self.interface_types.clear();
+        ensure!(
+            self.interface_offset.is_finite()
+                && (self.interface_field.is_empty()
+                    || (self.interface_field.len() == shape.atoms.len()
+                        && self.interface_field.iter().all(|v| v.is_finite())))
+                && (!self.interface_weights.is_empty()
+                    || (self.interface_field.is_empty() && self.interface_offset == 0.)),
+            "interface field requires one finite value per atom and an interface mixture"
+        );
+        ensure!(
+            self.interface_residual.is_empty()
+                || (self.interface_residual.len() == 6
+                    && self.interface_weights.len() == 6
+                    && self
+                        .interface_residual
+                        .iter()
+                        .zip(&self.interface_weights)
+                        .all(|(r, w)| r.len() == w.len() && r.iter().all(|v| v.is_finite()))),
+            "interface residual requires six finite tables matching interface weights"
+        );
         if !self.interface_weights.is_empty() {
             let n = self.endpoint_weights.len();
             ensure!(
@@ -636,7 +665,12 @@ impl ChemistryModel {
             patches[1].partner = matvec(r, patches[0].normal);
         }
         energy = if !contacts.is_empty() {
-            let weights = &self.interface_weights[count.ilog2().min(5) as usize];
+            let bin = count.ilog2().min(5) as usize;
+            let weights = &self.interface_weights[bin];
+            let residual = self.interface_residual.get(bin);
+            let mut shift = 0.;
+            let mut field = 0.;
+            let mut norm_sq = 0usize;
             let mut total = 0.;
             for &(i, j, shell) in &contacts {
                 let a = self.interface_types[i];
@@ -645,11 +679,26 @@ impl ChemistryModel {
                 let shared = contacts.iter().any(|&(k, l, _)| (i == k) != (j == l));
                 let index = 4 * pair + 2 * shell + usize::from(shared);
                 total += weights[index];
+                if let Some(w) = residual {
+                    shift += w[index];
+                }
+                if !self.interface_field.is_empty() {
+                    field += self.interface_field[i] + self.interface_field[j];
+                    // Both copies use the same atom labels. Sum squared incidences.
+                    for &(k, l, _) in &contacts {
+                        norm_sq += usize::from(i == k)
+                            + usize::from(i == l)
+                            + usize::from(j == k)
+                            + usize::from(j == l);
+                    }
+                }
                 if let Some(row) = histogram.as_deref_mut() {
                     row[index] += 1;
                 }
             }
-            -physics_core::interface_weight(total, count as f64).ln()
+            -physics_core::interface_weight(total, count as f64).ln() - shift / (1. + count as f64)
+                + self.interface_offset
+                - field / (norm_sq.max(1) as f64).sqrt()
         } else if self.endpoint_mayer {
             physics_core::mayer_energy(energy)
         } else {
@@ -2848,6 +2897,8 @@ impl MorphMc {
         if chem.endpoint_weights.is_empty() {
             ensure!(
                 !chem.endpoint_mayer && !chem.endpoint_mayer_wedge && chem.interface_weights.is_empty()
+                    && chem.interface_residual.is_empty()
+                    && chem.interface_field.is_empty() && chem.interface_offset == 0.
                     && chem.endpoint_orientation.is_none() && chem.endpoint_wedge.is_empty()
                     && chem.endpoint_offset == 0. && chem.endpoint_cap == 0. && chem.endpoint_repeat == 0.,
                 "endpoint calibration requires endpoint weights"

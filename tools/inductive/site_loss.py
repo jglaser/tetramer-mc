@@ -78,6 +78,8 @@ def environment(info, group, radius, surface=False, repeat=False):
 
 
 def bank(args, folder, pid, info, chem, seed, pair_basis=False):
+    if pair_basis and chem.get("interface_field"):
+        raise ValueError("type histograms cannot reconstruct atom-indexed fields")
     st = gemmi.read_structure(str(args.root / f"condcontacts/cif/{pid}.cif.gz"))
     shape = json.loads((folder / "shape.json").read_text())
     radius = max(np.linalg.norm(a["center"]) for a in shape["atoms"])
@@ -119,7 +121,11 @@ def bank(args, folder, pid, info, chem, seed, pair_basis=False):
     rows, counts, pair_energy = zip(*data["interfaces"], strict=True)
     basis = mixture.basis(np.asarray(counts))
     original = np.asarray(chem["interface_weights"]).ravel() - 1
-    np.testing.assert_allclose(-np.log1p(basis @ original), pair_energy, atol=1e-10)
+    expected = -np.log1p(basis @ original)
+    expected += chem.get("interface_offset", 0.0)
+    if chem.get("interface_residual"):
+        expected -= basis @ np.ravel(chem["interface_residual"])
+    np.testing.assert_allclose(expected, pair_energy, atol=1e-10)
     return site, np.asarray(rows), basis, np.asarray(pair_energy)
 
 

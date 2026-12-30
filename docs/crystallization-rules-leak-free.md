@@ -2254,3 +2254,566 @@ size. There is no observed growth crossover through 32, not a bound on
 the critical size or a nucleation rate. Registration loss can reflect
 distortion rather than physical separation. The finite runs do not
 separate slow attachment from unfavorable equilibrium free energy.
+
+### Quenched Gaussian chemistry pilot
+
+See [the mathematical note](quenched-chemistry.tex) and
+`formal/ReversibleSampling/Quenched.lean`. The new pair residual is a
+single frozen table (`interface_residual`) per draw, not a random number
+per contact or MC step. B1 junctions remain enabled. No repeat energy or
+repeat proposal is used in the new arms.
+
+```sh
+root=/vast/xvg/crystal-inductive
+cargo build --release --bin crystal-probe --bin morph-mc
+OPENBLAS_NUM_THREADS=1 /vast/xvg/venvs/crystal-ml/bin/python \
+  tools/inductive/quenched.py "$root" target/release "$root/mc/quenched-rerun" \
+  --jobs 8 --release
+```
+
+Requires the existing geometry-B1, mixture-expanded-1, relaxed panels,
+stability-2 and repeat-site-2 artifacts. Use a fresh output directory.
+The pilot used `mc/quenched-1` for releases and `mc/quenched-diagnostic-1`
+for the expanded site diagnostics; the fitted means, covariance factors
+and draws agreed exactly. In `posterior.npz`, column `r-1` of
+`mean[:,None] + factor @ noise` is the fixed draw for replica `r`.
+The 672-channel fit used 227 structures from 127 training clusters and
+54,400 comparisons (1,700 observed interfaces times 32 hard negatives,
+not 54,400 independent observations).
+
+Surface occupancy is the median over 121 previously examined held-out
+structures (49 clusters) after averaging two 2,400-attempt blocks per
+structure at 2,800 uM. B1 matched the stored repeat experiment on every
+block. Releases use the same 12 proteins and three matched starts as the
+repeat control, 32 mobile lattice members among 256 bodies for 100 sweeps.
+
+| Arm | Registered occupancy | Original edges retained | Multiply registered / attached |
+|---|---:|---:|---:|
+| B1 | 1.804e-5 | 15.9% | 0/299 |
+| B1 + posterior mean | 2.842e-6 | 18.6% | 0/227 |
+| Quenched | 3.312e-6 | 15.5% | 0/195 |
+| B1 + zero-mean posterior noise | 1.829e-5 | -- | -- |
+| Annealed insertion only | 3.412e-6 | -- | -- |
+| B1 + local four-body repeat | 0.683 | 97.2% | 12/86 |
+
+No posterior draw exceeded 50% registration in any site block (256
+draws shared across sites). The median across structures of block-mean
+between-draw variance divided by total Bernoulli variance was 3.47e-7.
+This small fraction partly reflects rare occupancy, not certainty in the
+chemistry. For releases only three draws were used, one per start shared
+across proteins. Their mean edge retentions were 15.8%, 16.5% and 14.4%.
+The difference vs B1 was -0.33 percentage points (protein bootstrap
+95% interval -2.59 to +1.74, conditional on those draws).
+
+The learned mean **weakened binding** relative to empty by 0.80 log units
+(shift -1.12 to -0.49), while registered vs alternative log odds changed
+by +0.30 (-0.06 to +0.67; 107 structures with alternatives in both blocks).
+These are equal-cluster means after averaging blocks; percentile intervals
+resample clusters 10,000 times with NumPy seed 123. The contrastive fit
+can penalize decoys without supplying the cohesion needed for growth.
+This rules out a rescue in this pilot, not other kernels, physical
+cooperativity or larger uncertainties. The next discriminating control is
+to calibrate absolute association independently of the ranking loss,
+then check solution aggregation alongside registration.
+
+### Aeolotopic disorder at matched empirical pair weight
+
+```sh
+root=/vast/xvg/crystal-inductive
+cargo build --release --bin endpoint-virial --bin morph-mc --bin crystal-probe
+OPENBLAS_NUM_THREADS=1 /vast/xvg/venvs/crystal-ml/bin/python \
+  tools/inductive/aeolotopic.py "$root" target/release "$root/mc/aeolotopic-1" \
+  --analyze-only
+```
+
+To simulate, omit `--analyze-only` and choose a new output directory.
+Requires `quenched-1`, `stability-2` and `repeat-site-2` above. For each
+of the same three universal posterior draws, add an independent standard
+normal field on the monomer atoms, frozen across copies and starts. The
+dot product with the unit-normalized atom incidence vector gives the
+interface correction. This tests a spatial prior, not a learned field.
+`interface_field` is indexed by the exact atom order in `shape.json`.
+See [the derivation](quenched-chemistry.tex) for normalization and the
+contact offset. The repeat control has no pair contribution beyond B1.
+
+Match the contact Boltzmann sum to B1 separately for each protein, draw
+and GP arm on 60,000 uniform relative poses (random rotations and uniform
+translations in the interaction ball). On another 60,000, median ratios
+to B1 were 0.980 (universal) and 1.051 (field), ranges 0.856--1.579 and
+0.795--1.720. Matching is exact on the fit sample only.
+
+432 simulations: 12 proteins x 3 replicas x 4 arms x 3 starts. Same
+100-sweep release protocol, matched initial poses across arms. Native
+B1 and repeat trajectories reproduced the earlier controls byte for byte.
+The artificial control uses a 32-body orthorhombic P1 fragment with one
+monomer orientation, six translating neighbors at 3.75 A closest atom
+distance and no native-matched edge. It is not coordination-matched to
+the native crystal. Solution starts have no lattice poses.
+
+| Arm | Native retention | Artificial retention | Solution contacts | Largest solution aggregate |
+|---|---:|---:|---:|---:|
+| B1 | 15.9% | 19.5% | 51.8 | 4.5 |
+| Calibrated universal GP | 33.1% | 25.6% | 82.6 | 6.7 |
+| Same GP + atom field, recalibrated | 28.6% | 25.7% | 76.3 | 6.0 |
+| Local repeat | 97.2% | 93.5% | 51.8 | 4.5 |
+
+These are final-frame means. Neither GP recruited a multiply registered
+newcomer at the endpoint. Repeat recruited 12 on native and 6 on artificial
+fragments. No seedless snapshot registered or repeated a contact.
+
+The universal draw was unchanged from the 15.5% quenched pilot except
+for the fitted constant (mean -1.80 kT per contact). Relative to B1 its
+native retention improved 17.3 percentage points (95% interval 7.9 to
+27.4). Adding the atom field to the calibrated GP changed native retention
+by -4.5 points (-9.5 to +0.4), artificial retention by +0.2 (-2.9 to +2.7),
+and seedless contacts by -6.4 (-9.4 to -3.4). The native-minus-artificial
+contrast changed by -4.7 points (-11.4 to +1.6). Resample proteins after
+averaging matched replicas, 10,000 draws, seed 123; intervals condition
+on these universal draws. Restricting to the 25 pairs from 9 proteins
+with both validation ratios within 20% of unity gives +11.3 points for
+universal vs B1 and -3.2 for field vs universal. This sensitivity subset
+is exploratory.
+
+Thus increasing absolute cohesion helped retention but also favored
+disordered contacts. Random surface heterogeneity did not add detectable
+native stabilization. Strong retention of a deliberately non-native
+lattice shows that the repeat term can stabilize periodicity without
+identifying a native structure. None of these endpoints establishes
+equilibrium stability or spontaneous growth.
+
+### Seedless emergence and selection of the energy tail
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+py=/vast/xvg/venvs/crystal-ml/bin/python
+mc=/vast/xvg/crystal-inductive/mc
+out=$mc/gp-emergence-1
+# For a fresh run only, choose a new out and run:
+# $py tools/inductive/gp_emergence.py "$mc/aeolotopic-1" target/release "$out"
+$py tools/inductive/gp_order.py "$mc" target/release "$out"
+$py tools/inductive/gp_tail.py "$mc" target/release "$out"
+```
+
+Extend the calibrated universal GP arm, without atom field, pinned poses,
+repeat energy or repeat proposal. All 36 random solution trajectories
+(12 proteins, three draws paired with three MC starts, 256 bodies at
+2,800 uM) reproduced their first 100 sweeps and continued to 1,000.
+No reference poses enter the launch. The three realizations per protein
+are not independent starts of one fixed Hamiltonian.
+
+Inspect all contacts every ten sweeps. In a given aggregate, mark an edge
+if another distinct edge has a similar relative transform in either
+direction. Measure the largest component of the marked edges, without
+requiring a particular lattice. A large component would be a candidate,
+not proof of periodicity. Check native poses separately.
+
+The mean largest aggregate grew from 6.7 at sweep 100 to 30.5 at 1,000,
+peaking at 169 (8RSQ, draw 2). No in-aggregate repeat at 2 A/10 degrees
+occurred in 3,600 post-initial frames. Two frames matched across separate
+aggregates. At 4 A/25 degrees, 44 frames in nine trajectories had an
+in-aggregate repeat but the largest marked component was three molecules.
+Only seven frames had any native match, one edge each (5DLY draw 1,
+4MPA draw 2). As a sensitivity check the strict detector recovered
+networks of 28--34 and 26--32 bodies respectively from native and
+artificial repeat-energy controls at sweep 100. No crystal was observed;
+this does not exclude slower nucleation or more disordered lattices.
+
+For each draw define the favorable tail by the fifth percentile of
+production pair energy among contacts in the independent dilute validation
+half. This is not the total energy including junctions. Across 27,690
+observed pair episodes and 479,075 contact observations, average fractions
+within runs then equally over replicas and proteins:
+
+| Reference or observation | Tail fraction |
+|---|---:|
+| Uniform valid contacts including ties | 5.15% |
+| Isolated pair, Boltzmann reweighted on the same bank | 35.28% |
+| First saved contact of each episode | 9.54% |
+| Entry classification weighted by observed episode length | 13.34% |
+| All occupied contacts | 30.94% |
+| Contacts after sweep 500 | 32.71% |
+
+Thus +3.80 percentage points reflect episode-length weighting and
++17.61 points reflect net switching into the tail during observed
+episodes. Both were positive for all 12 proteins. Of consecutive
+non-tail to tail crossings by the same pair, 87.7% stayed within
+4 A/25 degrees. For new tail vs other contacts, 90.7% vs 73.3% remained
+in contact near the original pose ten sweeps later (exclude terminal
+arrivals). Paired gain +17.4 points, 95% protein bootstrap +14.4 to
++20.5, seed 123, 10,000 draws. The saved-frame spacing obscures short
+events; these are not physical rates. See the [episode identity](quenched-chemistry.tex).
+
+### Does selecting a packing stabilize it after release?
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+py=/vast/xvg/venvs/crystal-ml/bin/python
+mc=/vast/xvg/crystal-inductive/mc
+out=$mc/packing-selection-1
+$py tools/inductive/packing_selection.py "$mc/aeolotopic-1" target/release "$out" --analyze-only
+```
+
+For a fresh run omit `--analyze-only` and use a new output directory.
+Generate 64 sterically valid orthorhombic P1 lattices per protein without
+reference poses. All have three independent translations at closest
+approach 3.75 A, no other contacting images, and the same 32-body cut
+with 20, 20 and 23 edges along the three axes. Select the minimum sum
+of **pair** energies for the cut, then release all molecules under the
+full corresponding calibrated Hamiltonian including B1 junctions, without
+repeat energy or repeat proposals. Random controls use the same candidate
+bank. For the wrong-field control change only the atom field used to
+rank candidates (cycle to the next draw), keeping the universal weights
+and the actual release Hamiltonian unchanged. All cuts have the same
+number of edges so constant offsets cannot affect ranking. In 10 of
+36 comparisons the matching and wrong fields chose the same packing.
+
+180 releases at 2,800 uM, 256 mobile molecules, 100 sweeps, 12 proteins
+and three replica/draw pairs. The initial energy includes junctions;
+retention counts original edges at their own relative pose (4 A/25 degrees).
+
+| Release model | Selector | Initial kT/body in fragment | Retention | Largest retained component |
+|---|---|---:|---:|---:|
+| Universal GP | Random | -7.21 | 23.9% | 11.2 |
+| Universal GP | Matching | -10.42 | 25.5% | 11.2 |
+| GP + atom field | Random | -6.10 | 21.2% | 10.3 |
+| GP + atom field | Wrong field | -9.20 | 25.4% | 11.2 |
+| GP + atom field | Matching | -10.65 | 28.0% | 12.1 |
+
+Matched versus random: universal +1.7 percentage points (95% interval
+-1.2 to +5.1), atom field +6.8 (+1.7 to +12.6). Matching versus wrong
+field: +2.6 points (+0.5 to +4.7), positive for 9/12 proteins. Intervals
+resample proteins after averaging replica differences, 10,000 draws,
+seed 123. They condition on this bank and these draws. The matched field
+retained 74.7% at sweep 10, 39.9% at 50 and 28.0% at 100. Lower starting
+energy and slower initial loss do not establish a stable phase.
+
+Post-screen follow-up: only 6IZY retained at least 95% in each matched
+field run. Extend its 15 trajectories using a fresh output directory
+and `--ids 6IZY --sweeps 1000 --replay "$out"` instead of `--analyze-only`.
+The results in `mc/packing-selection-6IZY-1` reproduced all 100-sweep
+prefixes. Matched-field retention went from 96.8% at sweep 100 to 87.8%
+at 500 and 67.7% at 1,000 (71.4/50.8/81.0%). At 1,000 the wrong field
+gave 67.2% and random selection 49.2%. Universal-only selection gave
+50.3% vs 51.3% random. No saved frame in these 15 runs showed a newcomer
+with two registered contacts to the original fragment. This is one
+post-selected protein, not an independent replication.
+
+### Does a wider local basin predict survival?
+
+Re-rank the same 64 P1 cuts per protein by the frozen-neighbor cell
+integrals in `quenched-chemistry.tex`. This changes only the initial
+packing, not the release Hamiltonian or proposal. The score integrates
+half pair energies over 0.75 A and 3 degrees, not collective motion or
+junctions. Two scrambled Sobol blocks of 8,192 poses each share samples
+across candidates. Zero displacement reproduced the static pair sum for
+every candidate and draw.
+
+```sh
+mc=/vast/xvg/crystal-inductive/mc
+OPENBLAS_NUM_THREADS=1 python tools/inductive/thermal_selection.py \
+  "$mc/packing-selection-1" target/release "$mc/thermal-selection-1" --analyze-only
+```
+
+Omit `--analyze-only` with a fresh output directory to regenerate.
+Each entry below averages 12 proteins x three fixed draws, static to
+cell selection, at sweep 100. Intervals use the paired protein bootstrap
+above. The retained component uses original edges; the strict repeat
+component is detected without the reference.
+
+| Release | Retention | Gain (95% interval), points | Largest retained | Largest strict repeat |
+|---|---:|---:|---:|---:|
+| Universal GP | 25.5 to 28.5% | +2.95 (+0.66 to +5.42) | 11.2 to 12.6 | 9.5 to 11.3 |
+| GP + atom field | 28.0 to 28.7% | +0.71 (-0.49 to +2.03) | 12.1 to 12.7 | 10.6 to 11.3 |
+
+In table order, 27/36 and 28/36 choices changed. Unchanged choices
+replayed byte-identically. Block winners agreed in 31/36 and 34/36;
+median absolute block differences over all rankings were 0.016 and
+0.016 kT/body (95th percentiles 0.059 and 0.063). Selected-site weight
+ESS had medians 1,178 and 1,104, minima 39 and 48. Selecting on one
+block and scoring on the other lowered the score relative to static
+selection by 0.68 and 0.63 kT/body despite *higher* static pair energies
+(+1.17 and +1.30 kT/body for pooled winners). These are quadrature
+diagnostics, not errors on the physical free energy.
+
+Only 6IZY reached 80% retention in either arm, all three draws under
+both selectors. The universal GP gain appeared after the initial loss:
+at sweep 10 cell selection retained 71.0% versus 73.3% for static
+selection. The modest later benefit is not evidence that atom-specific
+disorder is necessary or that a crystal grows.
+
+For the same post-selected 6IZY, use `packing-selection-6IZY-1` as
+source and `--replay "$mc/thermal-selection-1"` instead of `--analyze-only`.
+All six runs in `thermal-selection-6IZY-1` reproduced their short prefixes.
+Universal cell-selected retention fell from 90.5% at 100 to 75.7% at
+500 and 69.8% at 1,000 sweeps (58.7/69.8/81.0%, versus 50.3% mean
+for static selection). With the atom field it fell from 96.3% to
+72.0% to 61.4% (57.1/61.9/65.1%, versus 67.7% static). The two blocks
+agreed on the winner in **none** of the three universal draws and two
+of three field draws. These outcomes describe the specific pooled
+choices, not a converged optimum. Across 606 saved frames no bath
+protein made even one contact matching the starting lattice templates
+with an original fragment member. Remaining connected cores are
+evidence of persistence, not growth or equilibrium stability.
+
+### Does a packing benefit specifically from its own frozen chemistry?
+
+`mc/collective-selection-1` reuses the 12 proteins and 64-candidate
+P1 banks, **not** the previous atom fields. Fix universal GP draw 1.
+For each protein, draw two independent standard normal atom fields A
+and B (NumPy seeds `[int(pid,36),851,i]`, i=1,2). U has no atom field
+but retains the GP draw. Refit each scalar contact offset against B1
+on the original dilute fit bank, without reference to release outcomes.
+
+For each of U, A and B, select the lowest joint dimer score from
+`quenched-chemistry.tex`. Each original neighboring pair moves together
+in a 12-dimensional pose integral with all other sites fixed. Use two
+4,096-point Sobol blocks, seeds 1041 and 1042. This allows correlated
+local motion, not arbitrary collective rearrangement. The score uses
+pair energies only. At zero motion the fractional cover reproduced
+the Rust static sum for all 2,304 rankings. For 768 displaced dimers
+from 6IZY, 4MPA and 8RSQ, independent Rust evaluation of all 61
+incident pairs reproduced finite energies and hard exclusions.
+
+Cross all three choices with all three release Hamiltonians. Each
+release has 32 fragment and 224 bath molecules, no lattice bias or
+restraint, and the same MC seed (71). Check identical starting poses
+across release models for each packing. Duplicate selections are
+retained in the paired estimand, not counted as independent draws.
+Primary endpoint: fraction of original registered edges at sweep
+300. For packing selector i and release j, compare the matched mean
+of AA and BB against the swapped mean of AB and BA. This cancels
+additive packing and release effects. Compare separately against AU
+and BU (same packings without disorder), UA and UB (same release
+fields, universal selection) and UU (universal throughout). Bootstrap
+proteins, not runs, using 10,000 draws and seed 123. The panel and
+universal coefficients are reused; this is not a new protein holdout.
+
+```sh
+mc=/vast/xvg/crystal-inductive/mc
+out="$mc/collective-selection-1"
+export OPENBLAS_NUM_THREADS=1
+python tools/inductive/collective_selection.py "$mc/aeolotopic-1" target/release "$out" --analyze-only
+```
+
+To regenerate, first omit `--analyze-only` with a fresh output path,
+then use `--verify-choices` and finally `--analyze-only`. Verification
+uses four independent 8,192-point blocks (seeds 2101-2104) to rescore
+only the three released choices, never to select replacements.
+
+**Results.** A and B chose different packings for all 12 proteins.
+The two selection blocks agreed on 11/12 U, 12/12 A and 12/12 B
+winners. On fresh points both fields preferred their own choice among
+the three released packings in every protein, by a mean 1.49 kT/body
+relative to swapping. Joint motion shifted the score by a median
+-0.12 kT/body versus singletons but changed only 1/36 preferences among
+these three choices. This is not a convergence guarantee: minimum
+per-packing dimer ESS had median 4.8 (worst 1.4) at selection. On the
+independent rescoring grid the corresponding median over all nine
+combinations was 13.0 (worst 1.3). Dilute validation weight ratios
+relative to B1 ranged from 0.83 to 1.66 despite fit-bank matching.
+
+| Selection / release | Sweep 10 | 100 | 300 | Matched minus row at 300, percentage points (95% bootstrap) |
+|---|---:|---:|---:|---:|
+| Matched AA, BB | 71.9% | 30.9% | 18.45% | — |
+| Swapped AB, BA | 61.8% | 26.1% | 16.20% | +2.25 (0.00 to +4.30) |
+| Remove field AU, BU | 69.2% | 25.8% | 15.81% | +2.65 (+0.13 to +5.36) |
+| Universal choice UA, UB | 67.5% | 27.7% | 17.20% | +1.26 (-2.45 to +5.69) |
+| Universal throughout UU | 72.5% | 32.5% | 20.77% | -2.31 (-5.36 to +0.46) |
+
+The primary crossover was positive for nine proteins, zero for one
+and negative for two. Its lower interval endpoint is effectively zero.
+The largest retained component averaged 8.79 bodies matched versus
+8.04 swapped and 9.92 UU at sweep 300. No bath protein made two
+simultaneous registered contacts to the starting fragment in any saved
+frame across 108 releases. The fields select compatible packings and
+slow early loss relative to a mismatch, but there is no demonstrated
+advantage over optimizing without them, nor evidence of sustained growth.
+This tests two fresh fields per protein with one common GP draw and
+one MC seed, not the existence of quenched chemistry in real proteins.
+
+### Crystal versus seedless aggregate: joint restricted free energies
+
+`mc/basin-competition-1` uses the same U, A, B models and P1 choices as
+the field crossover. For each protein and model run 256 free bodies
+from solution (seed 93, 1,000 sweeps). Use the last saved frame with a
+connected component of at least N bodies. In its largest component
+start at maximum degree and add sites by most links into the cut, then
+degree, breaking ties by index. This selects no energies or interface
+orientations. All 36 runs yielded an eight-body cut; 15 yielded a
+32-body cut. None of these cuts had a strict repeated edge. Use only
+proteins with all three competitors at each size. These are finite-time
+aggregates, not equilibrated amorphous phases.
+
+Cross the three reference pairs with all three Hamiltonians. For each
+reference integrate **all** molecules jointly in 0.75 A translation
+balls and 3 degree Haar caps. Keep hard exclusion, pair chemistry and
+all endpoint junctions, without repeat energy, solvation or bath.
+`crystal-probe basin` estimates hard accessible mass by sequential
+insertion (four trials per particle per site) and tempers chemistry
+over 16 steps with resampling and a shuffled Metropolis sweep per step.
+Use 128 particles, four independent blocks (seeds 1951-1954 shared
+across conditions). Pool mass estimates before logging within each
+realization. See `quenched-chemistry.tex` for the estimator and scope.
+
+```sh
+cargo build --release --bin crystal-probe --bin morph-mc
+mc=/vast/xvg/crystal-inductive/mc
+out="$mc/basin-competition-1"
+basins() {
+  OPENBLAS_NUM_THREADS=1 python tools/inductive/basin_competition.py \
+    "$mc/collective-selection-1" target/release "$out" "$@"
+}
+basins --analyze-only
+basins --analyze-only --match-contacts
+basins --analyze-only --size 32
+```
+
+To regenerate use a fresh `out`, run `basins` for the seedless controls,
+then replace `--analyze-only` with `--compare` in each command.
+
+Define G = (F_aggregate - F_crystal)/N, positive for a lower local
+crystal free energy. Units below are kT per molecule. Matched means
+average AA and BB. Swap or remove the field on **both** structures
+without changing the reference pair. UU instead chooses both structures
+without atom disorder. Intervals resample proteins as in the crossover.
+
+| Cut | Proteins | G, UU | G, matched | Matched minus swapped | Matched minus field removed | Matched minus UU |
+|---|---:|---:|---:|---:|---:|---:|
+| 8, full cube | 12 | 2.799 | 3.110 | 0.680 | 0.449 | 0.311 |
+| 8, equal initial edge count | 12 | 0.684 | 0.636 | 0.216 | 0.181 | -0.048 |
+| 32, full cut | 4 | 3.994 | 4.439 | 1.087 | 0.711 | 0.446 |
+
+On the full cube, restoring the selecting field lowers the crystal
+free energy by 0.649 and the aggregate free energy by 0.200. Their
+difference is +0.449 (95% interval +0.250 to +0.659). But the cube
+has 12 initial contacts versus 7-9 in solution. As a post hoc control
+replace the cube by a connected eight-site cut of the **same** P1
+packing with the aggregate's edge count and balanced axis counts.
+The 432 aggregate block results replayed exactly. This changes the
+shape of the cut too, not only the edge count; contacts can fluctuate
+within the caps.
+
+At equal initial counts the matched gap is positive for 11/12 proteins.
+Its mean falls by 2.473 (2.349 to 2.601). The matching advantage over
+swapping remains +0.216 (+0.017 to +0.418), but the gain over removing
+the field is +0.181 (-0.004 to +0.378), and versus UU it is -0.048
+(-0.312 to +0.251). The latter comparison on full cubes was +0.311
+(-0.001 to +0.599). Applying the fields to the original U references
+instead of selecting new structures changes G by -0.310 on full cubes
+and -0.098 on contact-matched cuts. Thus chemistry and the choice of
+packing interact; adding disorder alone is not a general stabilizer.
+
+Only 4OPC, 4QHW, 6IZY and 8RSQ qualified for the complete 32-body
+comparison. Their crystal cuts have 63 initial edges versus 31-35 for
+aggregates. This selected subset is not evidence for size scaling.
+Median between-block population SD of log mass per molecule was 0.060,
+0.040 and 0.054 in table order; minimum incremental ESS was 36.8,
+36.8 and 13.4 of 128. Two disjoint block halves gave matching-minus-
+swapped estimates of 0.733/0.624, 0.250/0.186 and 0.975/1.067.
+These are diagnostics, not guarantees against common sampling bias.
+
+The periodic packings were selected from 64 candidates; the solution
+competitor comes from one trajectory per field. Neither search covers
+all basins. Comparing one labeled basin per structure omits the
+configurational entropy of competing aggregates, bulk coexistence and
+the cost of recruitment. Do not interpret G as a nucleation driving
+force or a positive crossover as proof of crystallization.
+
+### Coupled replicas on fixed basin libraries
+
+`mc/replica-entropy-1` tests whether increasing the atom-field amplitude
+reduces the **between-basin** entropy of aggregates more than that of
+periodic packings. Hold the library fixed. Changing the candidates
+at each amplitude would confound the search algorithm with the field
+response. This measures reweighting of sampled states, not the number
+of structures the search missed.
+
+For each of the same twelve proteins:
+
+1. Take 16 unranked, distinct P1 references from the geometry bank,
+   using the seven-edge eight-site cut. For the other family grow 16
+   connected, induced eight-site trees with no strict repeated edge.
+   Sample shuffled frames at sweeps 300-1,000 of four **no-atom-field**
+   trajectories (`gp-emergence-1` replicas 1-3 and `basin-competition-1`
+   U seed 93). Randomize root and frontier, excluding repeated sets of
+   body indices within a run. None of these choices uses the new fields.
+2. Within each family, reject any candidate whose representative
+   can match all eight poses of a retained candidate under the conservative
+   cap bound in `quenched-chemistry.tex`. For every choice of anchors
+   match sites one-to-one by relative position and orientation; Q is
+   the largest matched fraction. This is invariant to global motion
+   and molecule numbering. The largest cross-family Q was 1/8 for
+   every protein. All 384 references had seven contacts in the Rust
+   kernel; the count is not constrained during integration.
+3. Hold universal GP draw 1 fixed and draw two fresh Gaussian fields
+   (`[int(pid,36),912,i]`, i=1,2). Scale the **same** fields to sigma
+   0, 0.5, 1 and 1.5. Match the integrated contact weight to U on the
+   original dilute fit poses separately for each protein, field and
+   amplitude. Direct Rust evaluation reproduced the intended fit
+   offsets and validation ratios to within 4e-15. On independent poses
+   ratios to U ranged from 0.86-1.09, 0.71-1.16 and 0.47-1.74 at the
+   three nonzero strengths. Do not assume exact population B2 matching.
+4. Run the full joint cap integral above with two blocks of 96 particles,
+   16 steps, seeds 3021 and 3022, sharing the hard reference. Pool the
+   two mass estimates before taking logs. Normalize each family's 16
+   masses **within each field**. Average quenched observables over the
+   two fields, then bootstrap paired protein changes (10,000 draws,
+   seed 123). The 5,376 SMC blocks are not independent protein replicates.
+5. Sum the 16 x 16 coupled weights exactly conditional on those masses
+   and the representative Q matrix. The coupling is constant within
+   each pair of caps. `summary.json` contains fixed-reference and
+   symmetric log generating functions and mean overlaps at beta epsilon
+   0, 1/8, 1/4, 1/2, 1, 2, 4. Q = 1 gives exact label matching; also
+   report the fixed-reference cost for Q >= 3/4. Use natural logs.
+
+```sh
+mc=/vast/xvg/crystal-inductive/mc
+OPENBLAS_NUM_THREADS=1 python tools/inductive/replica_entropy.py \
+  "$mc" target/release "$mc/replica-entropy-1" --analyze-only
+```
+
+Omit `--analyze-only` with a fresh output directory to regenerate.
+Inputs include `aeolotopic-1/settings.json`, `collective-selection-1/summary.json`,
+`gp-emergence-1` and `basin-competition-1`; build `endpoint-virial`
+and `crystal-probe` in release mode.
+
+**Results (natural logs per molecule).** A = aggregate, C = crystal.
+G is the log mass of C minus that of A per molecule, summing all 16
+basins in each library. Entropic change is the change in sC - sA.
+Positive changes favor the crystal. The last two columns are a
+separate decomposition of the change in G: change at fixed baseline
+occupancies plus the C-minus-A gain from reweighting, measured by
+KL(baseline || new) / 8. See `quenched-chemistry.tex`.
+
+| sigma | sA | sC | G | Change in G | Entropic change | Fixed | Reweighting |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.214 | 0.188 | -0.048 | 0 | 0 | 0 | 0 |
+| 0.5 | 0.174 | 0.159 | -0.016 | 0.032 | 0.011 | -0.035 | 0.067 |
+| 1 | 0.144 | 0.115 | 0.121 | 0.169 | -0.004 | -0.016 | 0.185 |
+| 1.5 | 0.122 | 0.082 | 0.290 | 0.338 | -0.014 | 0.037 | 0.301 |
+
+At sigma 1 the entropy contribution is -0.004 (95% paired interval
+-0.046 to +0.043). For Q >= 3/4 the corresponding change in relative
+high-overlap cost is -0.020 (-0.060 to +0.023). Neither supports
+preferential loss of aggregate entropy. Separate SMC blocks give
++0.003 and -0.011 for the entropy contribution; disjoint eight-state
+halves of the bank give -0.018 and +0.0002. The minimum incremental
+ESS was 15.3 of 96; median between-block SD of log mass per molecule
+was 0.027, 95th percentile 0.097. These checks do not rule out
+finite-population bias, especially for the largest weights.
+
+The gain in G at sigma 1 is +0.169 (+0.061 to +0.273). Holding
+baseline occupancy fixed gives -0.016 (-0.121 to +0.109); relative
+reweighting contributes +0.185 (+0.090 to +0.286). With beta epsilon
+0.25, fixed-reference mean Q is 0.774 (A) and 0.818 (C); symmetric
+coupling gives 0.832 and 0.904. Without coupling, exact state agreement
+for two copies with the same versus different fields is 0.478 versus
+0.229 (A), 0.553 versus 0.139 (C). This is field-specific selection,
+not evidence for a sharp transition.
+
+Restricting to the 18 fields from 11 proteins with independent dilute
+ratios within 20% at every amplitude gives entropy and G changes of
+-0.009 and +0.143 at sigma 1. The search does not include aggregates
+formed under the new fields. The 16-state maximum entropy of 0.347
+per molecule limits the comparison: this is neither a bulk complexity
+estimate nor an equilibrium phase diagram.

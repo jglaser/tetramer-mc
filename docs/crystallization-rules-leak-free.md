@@ -2817,3 +2817,71 @@ ratios within 20% at every amplitude gives entropy and G changes of
 formed under the new fields. The 16-state maximum entropy of 0.347
 per molecule limits the comparison: this is neither a bulk complexity
 estimate nor an equilibrium phase diagram.
+
+### Reselection with field-adapted competitors and released crystals
+
+```bash
+mc=/vast/xvg/crystal-inductive/mc
+for stage in solution crystal aggregate release analyze; do
+  OPENBLAS_NUM_THREADS=1 python tools/inductive/reselection.py \
+    "$mc/replica-entropy-1" target/release "$mc/reselection-1" \
+    --stage "$stage" --jobs 12 || break
+done
+```
+
+Use a fresh output directory for generation; rerun only `analyze` for
+existing results. Requires `morph-mc` and `crystal-probe`. Keep the
+original 16 references and SMC blocks. Extend the same geometric P1
+bank and add eight disordered cuts from each of three discovery
+Hamiltonians: universal GP (U), and the two calibrated sigma-1 fields
+(A, B). Start 256 free monomers at 2800 uM without solvation, paired
+across Hamiltonians (seed 314). Shuffle frames from sweeps 300 through
+1000, alternating sources U/A/B. If a source runs out of distinct cuts,
+generate another paired triplet. As before, take eight-body induced
+trees without strict repeats and reject potential overlaps within each
+family. Select cuts without inspecting their SMC scores. Reevaluate
+each new reference under all three Hamiltonians, using two blocks of
+96 particles and 16 tempering steps. The nested prefixes of length
+28 and 40 add equal numbers from each discovery source.
+
+Independently for U, A and B, maximize the pooled eight-body P1
+partition estimate over 40 choices. Release the corresponding 32-body
+fragment (63 initial contacts) with 224 solution monomers under each
+Hamiltonian for 1000 sweeps without restraints, using seed 315. Replay
+identical choices only once. Measure original edges in register
+(4 Angstrom, 25 degrees), their largest connected component, the
+largest component of strictly repeated contacts anywhere (2 Angstrom,
+10 degrees), and simultaneous template matches to the original fragment
+by a single newcomer. Sample every ten sweeps. Average fields and, for
+the late window, frames 500 through 1000 before bootstrapping proteins.
+The 12 proteins, not the correlated cuts, frames or fields, are the
+resampling units. One release seed does not quantify kinetic variability.
+
+**Results.** Seed 317 supplemented 2RCQ and 4MPA (five of 288 new
+trees). At 40 states the field-induced change in relative crystal log
+mass per molecule is +0.021 (95% paired interval -0.047 to +0.089),
+versus +0.169 at 16. Separate SMC blocks give +0.018 and +0.016;
+their crystal winners agree for 8/12 U, 10/12 A and 12/12 B. Minimum
+incremental ESS among new integrations is 11.8 of 96. Agreement is not
+a bound on population bias.
+
+At fixed size (40 crystals, original 16 aggregates plus eight trees),
+changing only the source of those eight trees gives +0.201 for U,
++0.172 for the opposite field and +0.003 for the matching field.
+Scored alone, eight matching trees have +0.379 more log mass per
+molecule than eight opposite-field trees (0.256 to 0.500). The
+disordered competitor adapts too. This is not just a size effect.
+
+In the 102 distinct releases, matched retention averages 13.3% over
+sweeps 500-1000 versus 8.7% swapped and 11.1% all-U. The matched
+minus all-U contrast is +2.2 percentage points (0.4 to 3.9) over
+this exploratory window but +2.3 (-0.3 to 4.8) at sweep 1000.
+At that endpoint the matched mean largest registered component is
+6.6 of 32 and the largest strict repeat component averages 4.5.
+
+Run `--stage confirm` after `release` for the post hoc 6IZY crossover
+(seeds 320-323, same three choices). At 1000 sweeps the eight matched
+runs retain 60-83% of edges and 26-32 connected original molecules.
+The universal choice under the same fields retains 78.8% on average,
+versus 72.0% matched. No two-contact recruitment occurred in either
+batch. See `docs/quenched-chemistry.tex` for the full crossover matrix.

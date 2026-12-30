@@ -617,6 +617,76 @@ at $\sigma=1$ and 0.47 to 1.74 at 1.5. The intervals condition on this
 library and these fields. Neither the sign change of $G$ nor the
 overlap response establishes a thermodynamic transition.
 
+\subsection{Can the competing aggregate adapt to the field?}
+Extend both libraries to 40 states. Add 24 geometric P1 cuts and
+eight nonrepeating trees from each of three solution ensembles:
+the universal GP ($U$) and the same two frozen fields at $\sigma=1$
+used to evaluate the libraries. Pool the trees before scoring, so all
+three Hamiltonians see the same alternatives. Keep the seven initial
+contacts and eight molecules per cut. The entropy ceiling is now
+$\log(40)/8=0.461$. The paired results are
+\[
+\begin{array}{c|rrr|r}
+\text{states per family}&\text{fixed}&\text{reweighting}&\Delta G&
+  \text{95\% interval for }\Delta G\\\hline
+16 &-0.016&0.185& 0.169 &[ 0.062,0.272]\\
+28 &-0.163&0.157&-0.006 &[-0.108,0.098]\\
+40 &-0.160&0.181& 0.021 &[-0.047,0.089]\\
+24\ \text{new only}&-0.221&0.161&-0.060&[-0.161,0.053]
+\end{array}
+\]
+At 40 states $\Delta_{\rm ent}=0.011$ with interval $[-0.041,0.073]$.
+The differential reweighting gain persists, but it now compensates
+for a larger fixed-occupancy disadvantage. It is not a net driving
+force of that magnitude.
+
+To separate discovery from library size, denote the original aggregate
+set by $D_0$ and the eight trees discovered under $d$ by $T_d$.
+For evaluation field $h$ compare
+\[
+ \Delta G_{h|d}=G_h(C_{40},D_0\cup T_d)
+               -G_U(C_{40},D_0\cup T_d).
+\]
+The same 40 crystals and 24 aggregates enter both terms, so a constant
+count normalization cancels. Averaging over $h$, the shift is $0.201$
+for $d=U$, $0.172$ for the other field, but only $0.003$ for $d=h$
+($95\%$ interval $[-0.079,0.088]$). Thus the original comparison
+missed competitive disordered states specific to the realization.
+This control deliberately conditions discovery on the evaluation
+field; it diagnoses sensitivity, not an unbiased phase free energy.
+
+\subsection{Does selection transfer to a freely moving fragment?}
+Select the highest estimated eight-body mass in each crystal library,
+then release the corresponding 32-body fragment with 224 free monomers.
+The two fields select different structures for 11 of 12 proteins.
+At 100, 300 and 1000 sweeps the matched fragments retain 26.8, 17.8
+and 12.1\% of their 63 original registered edges. At 1000 sweeps the
+matched advantage over swapping the fields is 4.9 percentage points
+($95\%$ interval $[1.2,10.0]$), but over selecting and releasing with
+$U$ it is 2.3 points ($[-0.3,4.8]$). No newcomer makes two simultaneous
+registered contacts at any sampled time in the 102 distinct releases.
+Only 6IZY retains a majority of edges in both matched arms; the other
+eleven average 6.3\%. Field specificity, survival of a particular
+fragment, and growth are therefore distinct tests.
+
+For 6IZY alone, repeat the crossover with four fresh Monte Carlo
+seeds, keeping the fields and winners fixed. At sweep 1000 the mean
+retained fractions (rows select; columns release) are
+\[
+\begin{array}{c|rrr}
+ & U & h_1 & h_2\\\hline
+ U   &0.714&0.829&0.746\\
+ h_1 &0.754&0.746&0.603\\
+ h_2 &0.552&0.591&0.694
+\end{array}
+\]
+The matched fields retain 72.0\% versus 59.7\% swapped, but the
+universal packing released under those same fields retains 78.8\%.
+The matched and all-universal protocols both retain a mean largest
+registered component of 28.5 out of 32. None of the 36 releases
+shows two-contact recruitment. This post hoc example reproduces
+finite-time survival, not a requirement for atom disorder.
+
 \section{Formal scope}
 \raggedright
 The file \texttt{ReversibleSampling/Quenched.lean} contains twenty-seven

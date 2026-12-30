@@ -19,6 +19,7 @@ from packing_selection import fragment  # noqa: E402
 import collective_selection as collective  # noqa: E402
 import basin_competition as competition  # noqa: E402
 import replica_entropy as replica  # noqa: E402
+import reselection  # noqa: E402
 from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
 from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
@@ -45,6 +46,18 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_field_adapted_aggregate_discovery_reduces_crystal_advantage(self):
+        z = np.zeros((1, 2, 3, reselection.SIZE))
+        for field in (1, 2):
+            z[:, 0, field, reselection.START + field :: 3] = np.log(4)
+        contrast = reselection.discovery(z)["matched_minus_swapped"]
+        self.assertAlmostEqual(contrast["mean"], np.log(4) / replica.N)
+        gain = reselection.effects(z[..., reselection.START :])["gain"]
+        self.assertAlmostEqual(gain["mean"], -np.log(2) / replica.N)
+        control = reselection.source_control(z)
+        self.assertAlmostEqual(control["matched"]["mean"], -np.log(2) / replica.N)
+        self.assertAlmostEqual(control["swapped"]["mean"], 0)
+
     def test_reference_and_symmetric_replicas_have_different_high_overlap_costs(self):
         p = np.array([0.75, 0.25])
         stats = replica.replicas(1000 + np.log(p), np.eye(2))

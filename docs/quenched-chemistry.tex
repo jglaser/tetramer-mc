@@ -4,11 +4,362 @@
 \newcommand{\E}{\mathbb E}
 \newcommand{\Var}{\operatorname{Var}}
 \newcommand{\B}{\mathrm{B1}}
-\title{Quenched uncertainty in protein crystal contacts}
-\author{Inductive crystallization experiments}
+\title{Why do proteins crystallize rather than aggregate?}
+\author{Testing whether repeated contacts favor order}
 \date{}
 \begin{document}
 \maketitle
+
+\section{Why should the ordered solid win?}
+Suppose two protein solutions have the same measured attraction between
+pairs of molecules. On concentrating them, one produces an ordered solid;
+the other forms disordered clusters. What did the pair measurement miss?
+
+For a nearly spherical particle with an isotropic attraction, much of the
+problem is how many neighbors fit and how much freedom remains to move.
+For a protein, rotating one neighbor can replace the atoms at an interface
+without appreciably changing the center-to-center distance. A particularly
+favorable contact may block the next neighbor. Even if several contacts fit
+around one molecule, following them around a loop must bring us back to
+the same position \emph{and} orientation. A dilute pair measurement
+integrates over precisely the distinctions that matter for building a lattice.
+
+\paragraph{A toy example: two ways to bind, two chances to use them.}
+Imagine four molecules at the corners of a square. Focus on the top and
+bottom edges. Each can bind in either of two orientations, $a$ or $b$,
+initially of equal Boltzmann weight. Now change the surface chemistry
+of every molecule in the same way: raise the weight of $a$ from 1 to
+1.8 and lower that of $b$ from 1 to 0.2. The total for an isolated
+pair is still 2. What happens to the square?
+
+Suppose the side contacts determine which combinations fit, but contribute
+the same unchanged weight to every allowed arrangement. Count each
+arrangement once. The two horizontal weights multiply:
+\[
+ \begin{array}{lcll}
+ \text{Geometric rule} & \text{Allowed} & Z_{\rm before} & Z_{\rm after}\\ \hline
+ \text{Choose independently} & aa,ab,ba,bb & 4 & (1.8+0.2)^2=4\\
+ \text{Repeat the same orientation} & aa,bb & 2 & 1.8^2+0.2^2=3.28\\
+ \text{Use each orientation once} & ab,ba & 2 & 2(1.8)(0.2)=0.72
+ \end{array}
+\]
+The independent square can make $aa$ too. The difference is that $aa$
+accounts for half the repeating square's initial weight but only a quarter
+of the independent square's. When $a$ becomes favorable, repetition
+concentrates the gain on $aa$; the loss on $bb$ cannot cancel it.
+Reversing the preferences gives exactly the same result.
+
+The repeating square's free energy falls by $k_BT\log(3.28/2)
+\simeq 0.49\,k_BT$. It still loses to the independent square:
+$3.28<4$. Chemistry has narrowed the entropy gap, not erased it.
+
+\paragraph{From the square to a hypothesis.}
+Translation in a crystal repeats the same interface in successive unit
+cells. If several packings are available, choosing one can realize a
+favorable interface many times. We hypothesize that this gives crystals
+a larger free-energy reduction than disordered aggregates at unchanged
+dilute attraction. The crucial uncertainty is whether aggregates can
+group favorable contacts just as effectively without periodic order.
+
+\newpage
+\section{What changes, and what is held fixed?}
+\paragraph{A quenched model.}
+We represent a protein as a rigid body with an irregular surface.
+We do not know the true interaction energy of every possible interface.
+Rather than fit the observed crystal, we ask what happens when we add a
+random but reproducible pattern of preferences to the surface. This
+pattern represents uncertainty about chemistry, not differences between
+molecules in a pure sample.
+
+The baseline, B1, includes hard exclusion, contact chemistry and existing
+terms for contacts sharing a molecule. We change only the contact energies.
+For a contact $e$, count how often each monomer atom participates on
+\emph{either} side of the interface and normalize this vector to unit
+length, $h(e)$. Draw one independent standard normal value per atom,
+collect them in $z$, and use the \emph{same} $z$ for every copy of the
+protein, every packing and every Monte Carlo move in that realization.
+
+Let $X$ be the molecular poses, $E(X)$ their contacts, and $U$ energy
+in units of $k_BT$. With common cohesion $\epsilon$ the model is
+\[
+ U_z(X)=U_{\mathrm{B1},\epsilon}(X)
+       +\sum_{e\in E(X)}\big[c_z-\sigma z^\top h(e)\big].
+\]
+Here $+\!6$ and $+\!10$ denote the amount \emph{subtracted} from each
+baseline contact energy. At fixed cohesion the field amplitude is
+$\sigma=2$ for f0 and f1, and zero for B1. The field changes which
+interfaces are attractive, not the shape of a molecule. The patterns
+f0 and f1 are independent draws, not learned native binding sites.
+
+\paragraph{Control for generic stickiness.}
+For each draw choose a single offset $c_z$ so that on a common sample
+$S$ of dilute contacting poses, with B1 pair weights $b(e)$,
+\[
+ \sum_{e\in S} b(e)\exp\!\big[\sigma z^\top h(e)-c_z\big]
+ =\sum_{e\in S} b(e).
+\]
+This matches a sum, not the distribution of orientations or the stability
+of clusters. On ten million independent poses for 6IZY, the field-to-B1
+ratios of the sums were 0.994 and 0.972. We do not recalibrate for a
+particular seed or crystal.
+
+\paragraph{The quantity we want to predict.}
+Let $g_C$ and $g_D$ be dimensionless free energies per molecule of the
+crystal and the disordered competitor at common temperature, pressure
+and solution conditions. Within each phase include all accessible
+arrangements, not just the one found with B1. For a given field define
+\[
+ \Delta\Delta g_z =
+ \underbrace{[g_C(z)-g_C(0)]}_{\text{crystal shift}}
+ -\underbrace{[g_D(z)-g_D(0)]}_{\text{disordered shift}} .
+\]
+Here $0$ denotes B1 at the same cohesion. If the crystal benefits more
+from repetition, as the repeating square did relative to the independent
+one, we predict $\E_z\Delta\Delta g_z<0$: a shift \emph{toward} order.
+It need not reverse the initial free-energy difference. Nor does a
+stable bulk crystal imply that a small nucleus can form on an accessible
+time scale.
+
+The order of averaging matters: we calculate $-\log Z$ for each fixed
+surface and then average over surfaces. Averaging $Z$ first would let
+the chemistry itself change with the structure. That is the
+\emph{annealed} model, not the one simulated here.
+
+\newpage
+\section{When does repetition actually help?}
+Write $p(e)$ for the normalized B1 distribution of dilute contacts and
+$R_z(e)=\exp[\sigma z^\top h(e)-c_z]$ for the factor by which the field
+changes a contact's weight. Calibration says $\E_p R_z=1$ for each $z$.
+The following examples are exact for this distribution. Applying them
+to the continuous system requires an accurate dilute integral.
+
+\subsection{An exactly soluble comparison}
+Compare two idealized groups of $r$ contacts. In the first group each
+relative pose can be chosen independently with distribution $p$. In the
+second the group chooses one pose with the same baseline distribution
+$p$ and repeats it $r$ times. We compare the \emph{change} in each
+partition function, not the absolute cost of making the copies agree:
+\[
+ \frac{Z_{\rm independent}(z)}{Z_{\rm independent}(0)}
+   =(\E_p R_z)^r=1,\qquad
+ \frac{Z_{\rm repeated}(z)}{Z_{\rm repeated}(0)}
+   =\E_p[R_z^r]\geq 1 .
+\]
+The inequality follows from convexity and is strict for $r>1$ if the
+contact weights change nonuniformly. For two copies the stabilization
+of the whole group in units of $k_BT$ is exactly
+\[
+ \log \E_p[R_z^2]=\log(1+\Var_p R_z).
+\]
+This is a repeat advantage at a \emph{fixed} field. The average is over
+interfaces available to the structure, not over different chemistries.
+In the opening example $\Var_p R_z=0.64$, giving the ratio $1.64$.
+
+\paragraph{A control that does not require perfect copies.}
+Let two contacts have any joint baseline distribution $q$ with both
+marginals equal to $p$. If only those contacts are perturbed, then
+\[
+ \E_q[R_z(e)R_z(f)] = 1+\operatorname{Cov}_q(R_z(e),R_z(f)).
+\]
+The three rules on page one give covariances $0$, $+0.64$ and $-0.64$:
+what matters is how often favorable contacts occur together relative
+to independent choices. Perfect copies maximize the gain at these marginals:
+the shortfall from the maximum is exactly
+$\tfrac12\E_q[(R_z(e)-R_z(f))^2]$, by expanding the square.
+This suggests comparing opposite edges of a square with shuffled partners
+that preserve each edge's distribution. If the marginals differ from
+$p$, the independent reference is the product of their actual means,
+not necessarily one.
+
+\paragraph{Two ways the conclusion can fail.}
+If the only available interface is the second one, its two copies have
+weight ratio $0.04$, not $1.64$. If the disordered competitor can make
+the same repeated choices as the crystal, the relative gain is zero.
+More generally a real lattice samples neither independent contacts nor
+one unconstrained choice from $p$: competing patches, loop closure,
+vibrations and the entropy of other arrangements all affect the weights.
+
+\paragraph{Why four molecules?}
+Two copies can occupy opposite edges of the square on page one.
+They share a preference but have no explicit four-body energy. A different
+calculation, averaging an uncalibrated Gaussian log weight $y$ of variance
+$v$ over fields, gives $\E e^{2y}/(\E e^y)^2=e^v$. That annealed bonus
+is not the fixed-field result above and must not be added to the model.
+
+\newpage
+\section{A test that allows both phases to adapt}
+For a phase $P$ with $N$ molecules let $\langle\cdot\rangle_{P,0}$
+denote its B1 equilibrium average. Restrict the phase by the same
+structural criterion with and without the field. Write
+$S_z(X)=\sum_{e\in E(X)}\log R_z(e)$. Taking the ratio of partition
+functions gives an exact identity:
+\[
+ A_P(z)\equiv g_P(0)-g_P(z)
+ =\frac{1}{N}\log\langle e^{S_z}\rangle_{P,0}
+ =\frac{\langle S_z\rangle_{P,0}}{N}
+  +\frac{D_{\rm KL}(\pi_{P,0}\Vert\pi_{P,z})}{N}.
+\]
+Indeed the normalized probability ratio is
+$\pi_{P,z}/\pi_{P,0}=e^{S_z}/\langle e^{S_z}\rangle_{P,0}$.
+Taking its negative logarithm and averaging under B1 gives the last
+term, a nonnegative relative entropy. The first term scores the original
+structures without changing their probabilities. The second measures
+the gain from redistributing probability toward better structures.
+\emph{Both phases get that gain.} The crystal benefits preferentially
+only if $A_C>A_D$. A calculation that freezes the competitor's
+probabilities omits a term of known sign in the competitor's favor.
+
+\subsection{Predict the initial slope before running a field simulation}
+Set $t=\sigma^2$, $\mu=\E_p h$, $v=\E_p\|h-\mu\|^2$,
+$M=|E(X)|$ and $B(X)=\sum_e(h(e)-\mu)$. For a finite ensemble,
+expanding the calibrated log weight about $t=0$ gives
+\[
+ S_z=\sqrt t\,z^\top B-\tfrac12 t M z^\top
+       \operatorname{Cov}_p(h)z+O(t^{3/2}).
+\]
+Expanding the log average to second order and using $\E zz^\top=I$
+then gives
+\[
+ 2N\left.\frac{d\,\E_z A_P}{dt}\right|_{0}
+  =\underbrace{\langle\|B-\langle B\rangle\|^2\rangle}_{\text{variation of contact patterns}}
+   -\underbrace{\langle M\rangle v}_{\text{cost of matching pair attraction}},
+\]
+where the brackets refer to B1 in phase $P$. At matched mean contact
+count and equal $N$, the calibration terms cancel in the contrast.
+The larger variance wins initially. Independent draws from $p$ at fixed
+$M$ give zero slope; $r$ identical copies drawn together give
+$(r^2-r)v$ on the right. One rigid, predetermined structure gives
+no variance at all. The slope is local: it need not predict the sign
+at $\sigma=2$ or survive the large-system limit.
+
+\paragraph{From an initial slope to a finite prediction.}
+For the finite system put $w=\sqrt t\,z$ and replace $\mu$ and $v$ by
+the corresponding mean and variance under $p(e)R_z(e)$ at that amplitude.
+At each $w$ evaluate the right-hand side above in the perturbed phase,
+then average over $z$. Call this result $L_P(t)$. Gaussian integration
+by parts (Appendix F) gives, for equal $N$,
+\[
+ -\E_z\Delta\Delta g_z
+ =\frac{1}{2N}\int_0^{\sigma^2}[L_C(t)-L_D(t)]\,dt .
+\]
+This identifies what must be sampled. If the contrast changes sign,
+resolve the change with extra field amplitudes. If it differs between
+preparations, improve sampling of structures before refining the integral.
+The identity requires fixed phase definitions, not lists of winners
+that change with the field.
+
+\newpage
+\section{How well does the evidence hold up?}
+\paragraph{The strongest challenge: let the aggregate adapt.}
+An earlier test held a common fitted contact model fixed and compared
+two collections of eight-molecule structures,
+each with seven contacts: fragments of periodic packings and disordered
+trees. At $\sigma=1$, with 16 candidates per family, the estimated
+advantage $A_C-A_D$ was $0.169$ per molecule (95\% interval
+$[0.062,0.272]$). After expanding both collections to 40, including
+aggregates found under the test fields, the advantage fell to $0.021$
+($[-0.047,0.089]$). The crystal gained $0.181$ more from redistribution
+but lost $0.160$ on the original probabilities. Holding the crystal
+collection fixed and adding aggregates discovered under the matching
+field gave just $0.003$ ($[-0.079,0.088]$). This is a direct warning
+against treating an incomplete set of competitors as an equilibrium phase.
+
+\paragraph{Where the small-field response comes from.}
+In a separate comparison of structures containing one loop, $0.219$ of
+the $0.238$ difference in the variance contribution before calibration
+came from differences \emph{between} packings rather than motion within
+them. The estimated increase in net response on adding a loop was
+$0.098$ ($[-0.036,0.231]$). Assigning a unique share to repeated
+four-molecule contacts depended on how molecular labels were matched.
+We have evidence for a choice among packings, not a resolved effect
+of loop closure alone.
+
+\paragraph{Thermal calculations point toward order but do not settle it.}
+Across 12 proteins with two fields each at $+\!6$ and $\sigma=2$,
+the selected field crystal had a lower estimated free energy than the
+selected B1 crystal in 21 of 24 comparisons. The mean advantage was
+$2.32\pm1.11\,k_BT$ per molecule (95\% interval across proteins).
+This estimates the crystal side alone, using eight shortlisted candidates
+per chemistry. The estimated advantage relative to a dense fluid was
+$3.34$ or $3.66$ depending on the direction of the calculation.
+But the fluid did not equilibrate reliably: in longer runs for protein
+6IZY the f0 crystal minus fluid gap was $-1.77$ in one direction and
+$+0.48$ in the other. Even the phase ordering changed sign.
+
+\paragraph{Small clusters are not a substitute for the dense phase.}
+We found no clear field benefit for trimers. Four- and six-molecule
+calculations suffered from hysteresis and interactions with periodic
+images. They cannot settle the free energy of isolated squares.
+
+\newpage
+\section{What do the assembly simulations establish?}
+\paragraph{A contact can become more likely and still be rare.}
+For protein 6IZY, consider the six directed neighbor positions of the
+packing selected by f0. Their estimated share of the dilute contact
+weight rises from 12 parts per million under B1 to 44 under f0. But
+the three lattice directions contribute about 14, 0.35 and 30 parts per
+million. The field favors some interfaces much more than others. This
+is a relative weight in solution, not a probability of successful growth.
+
+\paragraph{A consistency check: swap the chemistry, not the seed.}
+For 6IZY we released a mobile $4\times4\times4$ crystal in a vessel with
+32 other molecules at $1\,\mu\mathrm{M}$ total concentration and cohesion
+$+\!6$. Each row below starts from one packing; only the chemistry changes
+across columns. Entries are mean final sizes of the largest connected
+group touching the seed via contacts that match its lattice within
+$4\,\mathring{\mathrm A}$ and $25^\circ$. Each entry combines three
+initializations with cluster moves off and on, after 3000 sweeps.
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+Packing chosen by & B1 & f0 & f1\\
+\hline
+B1 & 1.50 & 1.17 & 1.33\\
+f0 & 1.17 & \textbf{61.83} & 1.00\\
+f1 & 1.17 & 1.33 & \textbf{61.83}\\
+\hline
+\end{tabular}
+\end{center}
+All 12 matching-field runs retained 59--64 molecules in that group;
+the other 42 ended with at most three. Eleven of the 12 included new
+recruits, but no group exceeded 64 in saved frames. This shows
+\emph{selective persistence with exchange}, not net growth. Eight-body
+seeds shrank under every chemistry. The pool of free molecules varies
+with seed size, so this is not a critical-size measurement.
+
+Each packing was chosen to do well under its own chemistry, so a diagonal
+advantage is expected. What was not guaranteed is that it would survive
+thermal motion without restraints. The table tests that persistence;
+it does not compare the two phase partition functions.
+
+\paragraph{Can a crystal form?}
+At $+\!10$ and $300\,\mu\mathrm{M}$, two of 18 seeded runs completed
+a new $2\times2$ face, one under B1 and one under f0. None of 18
+dispersed runs formed a registered bond to its selected lattice.
+This leaves spontaneous nucleation and competing packings unresolved.
+
+\paragraph{The next discriminating calculation.}
+At B1, measure the variance and contact-count terms in both phases,
+separating variation within and between structures. Test the predicted
+slope with small opposite field perturbations on independent samples.
+Then allow both phases to discover new structures under each field and
+repeat the comparison as the search expands. Require agreement between
+forward and reverse free-energy paths. If the advantage disappears as
+disordered alternatives are added, repetition has not explained a
+preference for the crystal under those conditions.
+
+\clearpage
+\appendix
+\section*{Technical appendices: derivations and earlier experiments}
+The main text describes the current comparison. The appendices retain
+the development of the model, including unsuccessful sampling protocols.
+Appendices A--E introduce a general uncertain contact model and an earlier
+fitted pilot. Appendix F specializes it to the shared atom field; the
+calibration and quenched response there are the relevant derivations.
+Later experiments use different reference libraries, field labels and
+restraints. Their numbers are not replicates of the crossed releases above.
+For the current protocols and reproduction commands see
+\texttt{docs/quenched-packing-selection-results.md}.
 
 \section{What is random?}
 Consider identical monomers at fixed solution conditions. Let $X$ denote
@@ -147,7 +498,7 @@ draws. The zero-mean covariance control replaces $m$ by zero at fixed $L$.
 Native poses define the diagnostic and training labels, never the
 pair feature map used during dynamics.
 
-\section{Aeolotopic extension: a shared monomer surface field}
+\section{A shared monomer surface field}
 For each monomer atom $i$ draw $z_i\sim N(0,1)$ independently, once
 per protein and realization, independently of the universal GP. Every
 copy of that monomer uses the same vector. For the atom contact list
@@ -1330,9 +1681,8 @@ refreshed field 2 minus B1 solid shift is $-2.89\pm0.73$ on release
 but $+2.11\pm6.24$ on return. Thus the tight reference can relax
 while the intermediate, interacting solid retains its preparation.
 The discrepancy does not establish an equilibrium field preference,
-a phase crossing or reentrance. The next sampling target is the
-joint distribution of displacement and contact coordination at
-intermediate restraint, not a finer grid of cohesion offsets.
+a phase crossing or reentrance. This earlier protocol failed to sample
+displacement and contact coordination jointly at intermediate restraint.
 
 \section{Formal scope}
 \raggedright

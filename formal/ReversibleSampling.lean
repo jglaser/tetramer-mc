@@ -1,5 +1,6 @@
 import ReversibleSampling.Balance
 import ReversibleSampling.Quenched
+import ReversibleSampling.RepeatToy
 import ReversibleSampling.MetropolisHastings
 import ReversibleSampling.Involution
 import ReversibleSampling.ImportanceSampling

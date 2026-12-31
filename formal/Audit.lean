@@ -32,6 +32,13 @@ import ReversibleSampling
 #print axioms ReversibleSampling.Quenched.repeated_plaquette
 #print axioms ReversibleSampling.Quenched.pressure_ratio
 #print axioms ReversibleSampling.Quenched.insertion_ratio
+#print axioms ReversibleSampling.RepeatToy.annealed_bound
+#print axioms ReversibleSampling.RepeatToy.nonrepeating_nonpos
+#print axioms ReversibleSampling.RepeatToy.distinct_mean
+#print axioms ReversibleSampling.RepeatToy.independent_exact
+#print axioms ReversibleSampling.RepeatToy.repeat_gain
+#print axioms ReversibleSampling.RepeatToy.frozen_lower
+#print axioms ReversibleSampling.RepeatToy.selection_cap
 
 #print axioms ReversibleSampling.RepeatDock.kernel_swap
 #print axioms ReversibleSampling.RepeatDock.score_swap

@@ -76,6 +76,10 @@ def simulate(args, source, job):
         "0.5",
         "--dock-repeat-local",
         *DOCK,
+        "--cluster-probability",
+        str(args.cluster_probability),
+        "--gca-probability",
+        str(args.gca_probability),
     ]
     with (run / "run.log").open("w") as log:
         subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -109,7 +113,13 @@ def analyze(args, source, job):
     library = templates(ref)
     initial = [e for e in ref["edges"] if e[1] < size]
     native = relative(ref["poses"], initial)
-    if not size:
+    config = json.loads((run / "config.json").read_text())
+    for key in ("cluster_probability", "gca_probability"):
+        if config[key] != getattr(args, key):
+            raise ValueError(f"unexpected {key} in {run}")
+    progress = json.loads((run / "progress.jsonl").read_text().splitlines()[-1])
+    moves = {k: v for k, v in progress.items() if k.startswith(("cluster_", "gca_"))}
+    if not size and not (args.cluster_probability or args.gca_probability):
         pilot = source.parent / "repeat-local-1" / pid / "trajectory.jsonl"
         if not traj.read_bytes().startswith(pilot.read_bytes()):
             raise ValueError(f"seedless prefix mismatch {pid}")
@@ -154,7 +164,9 @@ def analyze(args, source, job):
                     recruits=recruits,
                 )
             )
-    return dict(pid=pid, size=size, replica=rep, frames=frames)
+    if progress["sweep"] != frames[-1]["sweep"]:
+        raise ValueError(f"incomplete move counters {run}")
+    return dict(pid=pid, size=size, replica=rep, frames=frames, moves=moves)
 
 
 def summarize(rows):
@@ -192,13 +204,22 @@ def main():
     ap.add_argument("bin", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--jobs", type=int, default=12)
+    ap.add_argument("--target", help="Restrict the panel to one protein")
+    ap.add_argument("--cluster-probability", type=float, default=0.0)
+    ap.add_argument("--gca-probability", type=float, default=0.0)
     ap.add_argument("--analyze-only", action="store_true")
     args = ap.parse_args()
+    if not (0 <= args.cluster_probability <= 1 and 0 <= args.gca_probability <= 1):
+        ap.error("move probabilities must be between zero and one")
     if not args.analyze_only and args.out.exists():
         ap.error("choose a fresh output directory or use --analyze-only")
     mc = args.root / "mc"
     source = mc / "stability-2"
     ids = list(json.loads((mc / "repeat-local-1/summary.json").read_text())["runs"])
+    if args.target:
+        if args.target not in ids:
+            ap.error(f"unknown target {args.target}")
+        ids = [args.target]
     panel = json.loads((source / "panel.json").read_text())
     ids.sort(key=lambda p: -panel[p]["atoms"])
     jobs = [(p, 0, 1) for p in ids] + [

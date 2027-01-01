@@ -29,10 +29,14 @@ import phase_competition as competition_phase  # noqa: E402
 import phase_free_energy as thermo  # noqa: E402
 import field_exchange as exchange  # noqa: E402
 import field_crossing as crossing  # noqa: E402
+from solubility_screen import saturation  # noqa: E402
+from solid_validation import integrate_low  # noqa: E402
+import fragment_attachment as attachment  # noqa: E402
 from crossing_summary import low_table  # noqa: E402
 from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
 from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
+from field_assembly import complete_faces, extensions  # noqa: E402
 import joint_site  # noqa: E402
 import negative_factorial as negatives  # noqa: E402
 from factorial_eval import paired_summary  # noqa: E402
@@ -56,6 +60,57 @@ from thermo_data import (  # noqa: E402
 
 
 class MayerTest(unittest.TestCase):
+    def test_layer_completion_and_restart_have_distinct_coordination(self):
+        cell = dict(poses=[dict(position=[1, 2, 3], orientation=[1, 0, 0, 0])])
+        xyz = np.array([p["position"] for p in attachment.lattice(cell)]) / [2, 4, 6]
+        for n in attachment.SIZES:
+            before = np.abs(xyz[: n - 1] - xyz[n - 1]).sum(1)
+            after = np.abs(xyz[:n] - xyz[n]).sum(1)
+            self.assertEqual((before == 1).sum(), min(3, int(np.log2(n))))
+            self.assertEqual((after == 1).sum(), 1)
+
+    def test_aggregate_control_avoids_removing_articulation_site(self):
+        edges = [(0, 1), (1, 2), (2, 0), (0, 3), (0, 4)]
+        self.assertIn(attachment.removable(5, edges), (1, 2))
+
+    def test_attachment_averages_mass_before_log_and_flags_dominant_draw(self):
+        blocks = [
+            dict(K=k / attachment.RHO, ess=1, max_share=1, degree=3, samples=1)
+            for k in (0.01, 0.01, 0.01, 7.97)
+        ]
+        result = attachment.estimate(blocks)
+        self.assertAlmostEqual(result["gap"], -np.log(2))
+        self.assertFalse(result["passes_screen"])
+
+    def test_attachment_evidence_bound_includes_rejected_draws(self):
+        for x in [np.array([0, 0, 3, 3.0]), np.array([0, 0, 1, 5.0])]:
+            block = dict(
+                K=x.mean() / attachment.RHO, samples=len(x), ess=x.sum() ** 2 / (x @ x)
+            )
+            bets = 10.0 ** np.arange(-6, -0.9, 0.5)
+            exact = np.mean([np.prod(1 - b + b * x) for b in bets])
+            bound = np.exp(attachment.log_e_lower([block]))
+            if x[-1] == x[-2]:
+                self.assertAlmostEqual(bound, exact)
+            else:
+                self.assertLess(bound, exact)
+
+    def test_low_release_includes_zero_tail_and_preserves_drift(self):
+        h = np.array([1.0, 2.0]) / crossing.LOW[:, None]
+        expected = -(1 + np.log(crossing.LOW[-1] / crossing.LOW[0]))
+        np.testing.assert_allclose(integrate_low(h), [expected, 2 * expected])
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            integrate_low(h[:-1])
+
+    def test_dilute_saturation_replaces_original_pressure_work(self):
+        v, rho, delta = 2e5, 1e-9, 2
+        g = np.log(rho) + (crossing.PRESSURE - rho) * v + 3 * delta
+        result = saturation(g, v, delta, 4e6)
+        self.assertAlmostEqual(result["rho"] / rho, 1)
+        self.assertAlmostEqual(result["pair_load"], rho * 4e6 * np.exp(delta))
+        with self.assertRaisesRegex(ValueError, "no dilute"):
+            saturation(0, v, 0, 1)
+
     def test_pressure_changes_winner_and_invalidates_old_release(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
@@ -824,6 +879,31 @@ class MayerTest(unittest.TestCase):
         self.assertEqual(registered_components(8, 3, edges), (4, 3, 1))
         self.assertEqual(registered_components(8, 3, []), (1, 1, 0))
         self.assertEqual(registered_components(8, 0, edges), (4, 0, 0))
+
+    def test_terrace_pair_needs_two_anchors_and_a_mutual_contact(self):
+        edges = [(1, 0), (3, 1), (0, 4), (5, 0), (4, 5), (6, 7)]
+        self.assertEqual(extensions(3, edges), [])
+        self.assertEqual(extensions(3, edges + [(4, 3)]), [(3, 4)])
+        self.assertEqual(extensions(0, edges + [(4, 3)]), [])
+
+    def test_completed_cube_face_requires_outward_bonds_and_closed_rim(self):
+        cell = {"poses": [{"position": [5, 6, 7], "orientation": [1, 0, 0, 0]}]}
+        poses = attachment.lattice(cell)[:12]
+        axes = [(0, i) for i in (1, 2, 4)]
+        library = stability.relative(poses, axes + [(j, i) for i, j in axes])
+        xyz = np.array([p["position"] for p in poses]) / [10, 12, 14]
+        edges = [
+            (i, j)
+            for i in range(12)
+            for j in range(i)
+            if np.linalg.norm(xyz[i] - xyz[j]) == 1
+        ]
+        self.assertEqual(complete_faces(poses, edges, library), [(8, 10, 11, 9)])
+        self.assertEqual(complete_faces(poses, edges[:-1], library), [])
+        xyz[8:, 0] = -1
+        for p, x in zip(poses, xyz, strict=True):
+            p["position"] = (x * [10, 12, 14]).tolist()
+        self.assertEqual(complete_faces(poses, edges, library), [])
 
     def test_fragment_graph_separates_replacements_and_misregistered_edges(self):
         p = [pose(np.array([x, 0.0, 0.0]), np.eye(3)) for x in (0, 3.8, 7.6)]

@@ -192,6 +192,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=120)
     ap.add_argument("--poses", type=int, default=50000)
     ap.add_argument("--dilute-chunks", type=int, default=40)
+    ap.add_argument("--dilute-start", type=int, default=0)
     ap.add_argument("--lattices", type=int, default=50)
     ap.add_argument("--lattice-chunks", type=int, default=210)
     ap.add_argument("--ids", nargs="+")
@@ -203,7 +204,10 @@ def main():
         return
     args.out.mkdir(exist_ok=True)
     (args.out / "settings.json").write_text(json.dumps(vars(args), default=str))
-    jobs = [(args, p, "dilute", i) for p in args.ids for i in range(args.dilute_chunks)]
+    jobs = [
+        (args, p, "dilute", args.dilute_start + i)
+        for p in args.ids for i in range(args.dilute_chunks)
+    ]
     jobs += [
         (args, p, "lattice", i) for p in args.ids for i in range(args.lattice_chunks)
     ]

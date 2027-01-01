@@ -363,3 +363,39 @@ done
 Use fresh output directories to regenerate. Build the cut-enabled probe with
 `cargo build --release --bin crystal-probe`. Modal client venv:
 `/vast/xvg/venvs/crystal-modal`.
+
+## Extended toy model and repeat content of aggregates
+
+Write-up: `docs/quenched-toy.tex` (included from `quenched-chemistry.tex`).
+Proofs: `formal/ReversibleSampling/RepeatToy.lean` (seven finite statements,
+standard axioms only; checked with `lean` against the existing Mathlib build).
+
+Exact chain toy (`tools/inductive/repeat_toy.py`, no sampling): an unconstrained
+aggregate has zero field shift, a constrained one that does not repeat is
+penalised, and one allowed to repeat gains the crystal's gain less its entropy.
+
+Aggregates of 32 molecules at cohesion +6, 12 proteins, 8 runs each, 6000
+sweeps (`tools/inductive/repeat_content.py`), kT per molecule, sigma = 2:
+
+| Quantity | Value |
+|---|---|
+| Contacts per molecule, B1 / field-formed | 1.26 +- 0.06 / 1.12 +- 0.04 |
+| Repeat content per contact, B1 / field-formed | -0.008 +- 0.018 / 0.48 +- 0.06 |
+| Gain, frozen probabilities (lower bound) | -2.37 +- 0.12 |
+| Gain, reweighted B1 structures (32 fields) | -1.42 +- 0.11 |
+| Gain, field simulations of the fluid (earlier runs) | -1.18 +- 0.19 |
+| Field term per contact: free pair / crystal / adapted aggregate | 1.84 / 1.85 / 0.64 |
+
+All 24 simulated fluid shifts lie between the frozen bound and zero;
+correlation of reweighted with simulated shifts is 0.67.
+
+Limits: the aggregates are arrested, so repeat content and field use are lower
+estimates of what an equilibrated aggregate reaches; the 4- and 6-molecule
+cluster boxes had an edge of 188 A, about twice the molecular diameter (my
+earlier note that it equalled the diameter was wrong).
+
+```
+python tools/inductive/repeat_toy.py
+python tools/inductive/repeat_content.py $MC $BIN $MC/packing-scaling-1 $MC/repeat-content-1 --ids <12 ids> --sweeps 6000
+python tools/inductive/repeat_content.py ... $MC/repeat-content-f0-1 --field 0   # and --field 1
+```

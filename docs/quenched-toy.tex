@@ -1,0 +1,172 @@
+% Included from quenched-chemistry.tex. Uses \E, \Var and \B from its preamble.
+\section{Can a constrained aggregate use the field?}
+The square on page one compares three fixed rules. The open question is
+whether a disordered aggregate that is free to rearrange can collect the
+same gain as a crystal. We extend the example until the aggregate can
+adapt, keep it exactly soluble, and then ask what the answer predicts
+for quantities that can be measured without a free-energy calculation.
+
+\paragraph{A chain with a rule for what may follow what.}
+Take $m$ contact types. Type $s$ has field factor
+$R_s=e^{\sigma y_s}/\overline{e^{\sigma y}}$ with one standard normal
+$y_s$ per type, so the mean factor over types is exactly one: the pair
+attraction is matched. A molecule joins the chain through one contact
+and offers the next. A table $C_{st}\in\{0,1\}$ says whether type $t$
+may follow type $s$; each type has $k$ allowed successors. The aggregate
+sums over all allowed sequences, so its free energy per contact is
+$-\log\lambda_{\max}(C\,\mathrm{diag}R)$. The crystal repeats one type
+forever, chosen among $K$ types that may follow themselves:
+$-\max_{s\leq K}\log R_s$. Both are computed without sampling.
+
+\paragraph{Four exact statements.}
+Write $A=g(0)-g(z)$ for the gain of a phase, as in the main text.
+\begin{enumerate}
+\item \emph{No constraint, no gain.} If every type may follow every
+type, the partition function factorizes and $A=0$ for every field.
+\item \emph{Constraint without repetition can only cost.} If no
+sequence uses a type twice, each sequence has field-averaged factor
+$\E_z\prod R=1$. Jensen's inequality then gives $\E_zA\leq0$. More
+generally, for any phase $P$ with baseline weights $b(X)$,
+\[
+ \E_z\log Z_P(z)\leq\log\sum_X b(X)\,m(X),\qquad
+ m(X)=\E_z\prod_{e\in E(X)}R_z(e).
+\]
+A phase gains on average only through configurations with $m>1$.
+\item \emph{Frozen probabilities bound the loss.} For every field,
+$A\geq\langle S_z\rangle_{P,0}/N$: the phase can do no worse than keep
+its baseline probabilities.
+\item \emph{Selection has a ceiling.} If each of $K$ packings has
+field-averaged factor one per molecule, choosing the best after seeing
+the field gains at most $\log K$ per molecule on average.
+\end{enumerate}
+For Gaussian $y$ the crystal's gain is close to
+$\sigma\sqrt{2\log K}-\sigma^2/2$ per contact. It rises, peaks and
+falls with $\sigma$, and is positive below $\sigma=2\sqrt{2\log K}$.
+
+\paragraph{Exact numbers.}
+With $m=1500$, $K=150$ and eight fields, the gains per contact are
+\begin{center}
+\begin{tabular}{rrrrrrr}
+\hline
+$\sigma$ & crystal & $k=1500$ & $k=150$ & $k=15$ & $k=3$ & $k=3$ with repeats\\
+\hline
+1.0 & 2.08 & 0.000 & $-0.001$ & $-0.002$ & 0.000 & 0.94\\
+2.0 & 3.17 & 0.000 & $-0.011$ & $-0.042$ & $-0.338$ & 2.02\\
+3.0 & 3.40 & 0.000 & $-0.085$ & $-0.397$ & $-1.393$ & 2.26\\
+\hline
+\end{tabular}
+\end{center}
+The baseline entropies of the four aggregates are 7.31, 5.01, 2.71 and
+1.10 per contact. The tighter the rule, the more the field costs. In the
+last column the $k=3$ aggregate may also repeat the crystal's types.
+Its gain is then the crystal's gain less the entropy it gives up
+($3.17-1.10\simeq2.02$ at $\sigma=2$): it has become the crystal.
+Statement 2 covers sequences of distinct types. A long chain must
+revisit types, so the negative entries for $k<m$ are numerical results
+for this table, not a consequence of the inequality alone.
+
+In this model the hypothesis is not an empirical matter. An aggregate
+gains from the field only by repeating, and its shift lies between the
+frozen value and zero until it does.
+
+\paragraph{Partial repetition.}
+In the atom-field model two different contacts can share atoms, so
+repetition is a matter of degree. Let $\mu=\E_ph$ and $v=\E_p\|h-\mu\|^2$
+as before and $B(X)=\sum_e(h(e)-\mu)$. Then
+\[
+ \|B\|^2=\sum_e\|h(e)-\mu\|^2+Q(X),\qquad
+ Q(X)=\sum_{e\neq f}(h(e)-\mu)\cdot(h(f)-\mu).
+\]
+We call $Q/M$ the \emph{repeat content} per contact. It is $r-1$ for
+$r$ identical copies of a typical contact, zero on average for
+independent draws from $p$, and negative when contacts use complementary
+atoms. These are the three rules of the opening table. To second order
+in $\sigma$, $\log m(X)=\tfrac12\sigma^2(\|B\|^2-Mv)$, and the slope
+formula of the main text reads
+\[
+ \E_zA_P\simeq-\frac{\sigma^2v}{2}\,\frac{\langle M\rangle}{N}\,(1-a_P),
+ \qquad a_P=\frac{\langle\|B-\langle B\rangle\|^2\rangle}{\langle M\rangle v}.
+\]
+A rigid structure has $a=0$ and pays the full matching cost. Independent
+contacts have $a=1$ and zero shift. Only $a>1$ gains. For a crystal
+phase made of many packings $a$ grows with $N$, which is why its
+response is a change of winner and not a small correction.
+
+\paragraph{What the aggregates contain.}
+For each of 12 proteins we sampled eight 32-molecule aggregates at
+$+\!6$ and the pressure used before, from random dispersed starts, and
+recorded $h(e)$ for every contact in the second half of 6000 sweeps.
+Intervals are 95\% across proteins. Under B1 the aggregates have
+$1.26\pm0.06$ contacts per molecule, repeat content
+$-0.008\pm0.018$ per contact and $a=0.92\pm0.02$. They contain no
+repetition and sit just on the rigid side of independent contacts.
+
+At $\sigma=2$ the matching offset is $c=1.92\pm0.05$. The bounds and
+three independent estimates of the aggregate's gain per molecule are
+\begin{center}
+\begin{tabular}{lr}
+\hline
+Frozen probabilities (lower bound, statement 3) & $-2.37\pm0.12$\\
+Reweighting the sampled B1 structures, 32 fields & $-1.42\pm0.11$\\
+Field simulations of the same fluid (coupling paths) & $-1.18\pm0.19$\\
+Independent contacts (statement 1) & $0$\\
+\hline
+\end{tabular}
+\end{center}
+All 24 simulated shifts lie between the frozen value for their own
+field and zero. Reweighting uses no simulation with a field. It
+reproduces the simulated shifts with correlation 0.67 across the 24
+protein--field pairs and is lower by 0.28, as expected when new
+structures cannot be discovered. The penalty that the coupling
+integrations found for the dense fluid is therefore the sign and size
+this picture predicts.
+
+\paragraph{Aggregates formed under the field.}
+The challenge of the main text is to let the aggregate adapt. Repeating
+the sampling with each field switched on from the start gives fewer
+contacts, $1.12\pm0.04$ per molecule, and a repeat content of
+$0.48\pm0.06$ relative to the B1 pair mean ($0.78\pm0.33$ relative to
+the pair mean under the same field, which is less well determined).
+The field term per contact, $\sigma z^\top h-c_z$, measures how well a
+structure uses the field (intervals across the 24 protein--field pairs):
+\begin{center}
+\begin{tabular}{lr}
+\hline
+Free pairs under the field, $D_{\rm KL}(p_z\Vert p)$ & $1.84\pm0.16$\\
+Selected crystal packing, three contacts per molecule & $1.85\pm0.30$\\
+Aggregate formed under the same field & $0.64\pm0.09$\\
+Aggregate formed under B1, scored with the field & $-1.94\pm0.14$\\
+\hline
+\end{tabular}
+\end{center}
+Free pairs gain nothing in free energy: their entropy loss cancels the
+first line exactly. The crystal collects the same value on every one of
+its three contacts with no entropy left to lose. The adapted aggregate
+recovers part of the difference from the B1 aggregate but stays
+$1.20\pm0.21$ per contact below a free pair. Per molecule that is
+$1.35$, close to the simulated penalty. It shows some repetition, of
+order one contact-equivalent, against $N$ for a crystal.
+
+\paragraph{What this does and does not settle.}
+The model explains why the field penalizes the dense fluid, predicts the
+size from B1 structures alone, and reduces the remaining uncertainty to
+a structural question: how much repeat content can a disordered
+aggregate acquire? The aggregates here are arrested. Longer sampling
+can only raise their repeat content and field use, and the limit of
+that process is the crystal. The statements are finite identities and
+inequalities. They do not cover correlated contact types beyond the
+second-order formula, three-dimensional loop constraints, or the larger
+number of contacts per molecule in a crystal, which multiplies its
+matching cost.
+
+\paragraph{Formal scope.}
+\begingroup\raggedright
+\texttt{ReversibleSampling/RepeatToy.lean} proves statements 1--4 for
+finite sums: \texttt{independent\_exact}, \texttt{annealed\_bound} with
+its corollary \texttt{nonrepeating\_nonpos}, \texttt{distinct\_mean}
+(independent site fields give $m=1$ for distinct types),
+\texttt{frozen\_lower} and \texttt{selection\_cap}; \texttt{repeat\_gain}
+is the convexity gain of a repeated contact. The numbers are from
+\texttt{tools/inductive/repeat\_toy.py} and
+\texttt{tools/inductive/repeat\_content.py}.
+\par\endgroup

@@ -23,6 +23,18 @@ independently chosen transforms reused on opposite edges.
 score into connected edge correlations. It does not formalize Gaussian
 integration by parts or assert a sign for a phase difference.
 
+`ReversibleSampling/RepeatToy.lean` proves the finite statements behind the
+extended repeat example in `quenched-chemistry.tex`. `annealed_bound` is the
+Jensen bound of the field-averaged log partition function by each
+configuration's field-averaged factor; `nonrepeating_nonpos` is its corollary
+when every factor averages to one, and `distinct_mean` shows that independent
+site fields give exactly that for configurations using distinct contact types.
+`independent_exact`, `repeat_gain` and `frozen_lower` give the zero shift of
+independent choices, the gain of a repeated contact and the frozen-probability
+lower bound. `selection_cap` bounds the mean gain from choosing among finitely
+many unit-mean packings by the log of their number. They do not cover
+correlated contact types, the continuous model or any sampling.
+
 `ReversibleSampling/Balance.lean` starts with any measurable kernel
 `A(x,dy)` of mass at most one and defines
 

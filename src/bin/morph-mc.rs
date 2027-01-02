@@ -184,6 +184,12 @@ enum Cmd {
         out: PathBuf,
     },
     Run {
+        /// Enable annealed internal angles with these frozen atom labels.
+        #[arg(long)]
+        phase_field_seed: Option<u64>,
+        /// Wrapped Gaussian width in radians (0.25 to 1, default 0.5).
+        #[arg(long, requires = "phase_field_seed")]
+        phase_width: Option<f64>,
         #[arg(long)]
         shape: PathBuf,
         /// Config whose `initial_poses` (first `seed_count`) form the fixed native seed.
@@ -231,6 +237,9 @@ enum Cmd {
         /// Use repeat-directed local moves within aggregates instead of global copies.
         #[arg(long)]
         dock_repeat_local: bool,
+        /// Fraction of repeat attempts proposing two bodies jointly.
+        #[arg(long, default_value_t = 0.)]
+        dock_repeat_pair_fraction: f64,
         /// Atom-gap threshold of a library contact, A.
         #[arg(long, default_value_t = 2.8)]
         dock_library_gap: f64,
@@ -949,6 +958,8 @@ fn main() -> Result<()> {
             )?;
         }
         Cmd::Run {
+            phase_field_seed,
+            phase_width,
             shape,
             seed_config,
             seed_count,
@@ -967,6 +978,7 @@ fn main() -> Result<()> {
             dock_library,
             dock_repeat_fraction,
             dock_repeat_local,
+            dock_repeat_pair_fraction,
             dock_library_gap,
             dock_library_beta,
             surface_prior_samples,
@@ -1050,6 +1062,14 @@ fn main() -> Result<()> {
             let salt_concs_effective = chem.salt_concs;
             let hofmeister_weights_effective = chem.hofmeister_weights;
             ensure!(
+                (0.0..=1.0).contains(&dock_repeat_pair_fraction)
+                    && (dock_repeat_pair_fraction == 0. || (dock_repeat_fraction > 0.
+                        && free_bodies >= 2 && dock_uniform_weight > 0. && dock_uniform_weight < 1.
+                        && dock_sigma_translation.is_finite() && dock_sigma_translation > 0.
+                        && dock_sigma_rotation_degrees.is_finite() && dock_sigma_rotation_degrees > 0.)),
+                "--dock-repeat-pair-fraction requires [0,1], positive repeat fraction and widths, two mobile bodies and uniform weight in (0,1)"
+            );
+            ensure!(
                 !dock_repeat_local || (dock_repeat_fraction > 0.
                     && dock_sigma_translation.is_finite() && dock_sigma_translation > 0.
                     && dock_sigma_rotation_degrees.is_finite() && dock_sigma_rotation_degrees > 0.),
@@ -1129,10 +1149,18 @@ fn main() -> Result<()> {
                     "--memory-only requires --memory-lambda-floor > 0"
                 );
             }
+            let phase_width = phase_field_seed.map(|_| phase_width.unwrap_or(0.5));
+            if let Some(field) = phase_field_seed {
+                ensure!(cluster_probability == 0. && gca_probability == 0.,
+                    "internal phases are incompatible with FK and GCA moves");
+                mc.enable_internal_phase(field, phase_width.unwrap(), &mut rng)?;
+            }
             let exe_sha = std::env::current_exe().ok().and_then(|p| file_sha256(&p));
             let shape_sha = file_sha256(&shape);
             let chem_sha = chemistry_model.as_deref().and_then(file_sha256);
             let meta = json!({"git_hash": env!("GIT_HASH"),
+                "phase_field_seed": phase_field_seed,
+                "phase_width": phase_width,
                 "git_dirty": env!("GIT_DIRTY") == "true",
                 "executable_sha256": exe_sha,
                 "shape_sha256": shape_sha,
@@ -1147,6 +1175,7 @@ fn main() -> Result<()> {
                 "hofmeister_weights_effective": hofmeister_weights_effective,
                 "dock_library_beta": dock_library_beta, "dock_repeat_fraction": dock_repeat_fraction,
                 "dock_repeat_local": dock_repeat_local,
+                "dock_repeat_pair_fraction": dock_repeat_pair_fraction,
                 "surface_prior_samples": surface_prior_samples,
                 "surface_prior_beta": surface_prior_beta,
                 "surface_prior_generated_poses": surf_prior.len(),
@@ -1239,6 +1268,7 @@ fn main() -> Result<()> {
                     "memory_only": memory_only,
                     "library_gap": dock_library_gap, "probability": dock_probability,
                     "repeat_fraction": dock_repeat_fraction, "repeat_local": dock_repeat_local,
+                    "repeat_pair_fraction": dock_repeat_pair_fraction,
                     "sigma_translation": dock_sigma_translation, "sigma_rotation_degrees": dock_sigma_rotation_degrees,
                     "uniform_weight": dock_uniform_weight}),
                 )?,
@@ -1266,7 +1296,7 @@ fn main() -> Result<()> {
                     writeln!(
                         traj,
                         "{}",
-                        json!({"sweep": sweep, "coordinate_wall_center": mc.coordinate_wall_center(), "poses": mc.poses(), "memory": mc.memory_slots()})
+                        json!({"sweep": sweep, "coordinate_wall_center": mc.coordinate_wall_center(), "poses": mc.poses(), "memory": mc.memory_slots(), "phase_angles": mc.phase_angles()})
                     )?;
                     let s = mc.stats;
                     writeln!(
@@ -1279,6 +1309,8 @@ fn main() -> Result<()> {
                         "reinsertion_accepted": s.reinsertion_accepted, "dock_attempts": s.dock_attempts, "dock_accepted": s.dock_accepted,
                         "repeat_attempts": s.repeat_attempts, "repeat_draws": s.repeat_draws,
                         "repeat_valid": s.repeat_valid, "repeat_accepted": s.repeat_accepted,
+                        "pair_attempts": s.pair_attempts, "pair_draws": s.pair_draws,
+                        "pair_valid": s.pair_valid, "pair_accepted": s.pair_accepted,
                         "repeat_log_proposal_sum": s.repeat_log_proposal_sum,
                         "repeat_log_target_sum": s.repeat_log_target_sum,
                         "repeat_acceptance_sum": s.repeat_acceptance_sum,
@@ -1308,7 +1340,9 @@ fn main() -> Result<()> {
                     if let Some(d) = &dock {
                         if dock_probability > 0. && rng.random::<f64>() < dock_probability {
                             if dock_repeat_fraction > 0. && rng.random::<f64>() < dock_repeat_fraction {
-                                if dock_repeat_local {
+                                if dock_repeat_pair_fraction > 0. && rng.random::<f64>() < dock_repeat_pair_fraction {
+                                    mc.step_repeat_pair(&mut rng, d)?;
+                                } else if dock_repeat_local {
                                     mc.step_repeat_local(&mut rng, d)?;
                                 } else {
                                     mc.step_repeat_dock(&mut rng, d)?;
@@ -1335,6 +1369,7 @@ fn main() -> Result<()> {
                 for _ in 0..memory_refresh_per_sweep {
                     mc.refresh_memory(&mut rng);
                 }
+                mc.phase_sweep(&mut rng);
                 mc.recompute_memory();
             }
             let (sf, sw) = mc.recompute();
@@ -1345,6 +1380,7 @@ fn main() -> Result<()> {
                 "well_cached": mc.well_energy(), "well_recomputed": sw,
                 "like_charge_cached": mc.like_energy(), "like_charge_recomputed": mc.recompute_like(),
                 "chemistry_cached": mc.chem_energy(), "chemistry_recomputed": mc.recompute_chem(),
+                "phase_cached": mc.phase_energy(false), "phase_recomputed": mc.phase_energy(true),
                 "memory_sum_relative_error": mc.memory_sum_error()}))?,
             )?;
         }

@@ -591,6 +591,28 @@ geometry, proposal-density evaluation, cache maintenance or Rust control flow.
 The numerical oracle in `tests/memory_core.rs` compares accepted flows with
 independently calculated densities; it is not a floating-point proof.
 
+### Paired repeat docking
+
+`--dock-repeat-pair-fraction` replaces a fraction of repeat attempts (default
+zero) with one joint draw. Select an ordered pair of distinct mobile labels
+uniformly, then remove them from the contact graph. Every directed simple
+spectator path A-B-C-D contributes the same B-to-A transform applied at C and
+D. With probability `u` draw both poses uniformly; otherwise choose one
+path and draw independent Gaussian displacements about its two centers.
+For `K` paths, vessel volume `V` and normalized Haar orientation measure,
+
+```
+q(p,r) = u/V² + (1-u)/K sum_i G(p | C_i) G(r | D_i).
+```
+
+`MemoryCore.pairDensity` generates the mixture arithmetic. `RepeatDock.pair_balance`
+proves equality of accepted marked flows using `log q(old) - log q(new)`.
+The ordered-pair probability cancels; the templates, including duplicates,
+are unchanged in reverse. No paths, truncated draws, out-of-support origins
+and hard violations give self-loops. Rust supplies geometry, Gaussian/Haar
+densities and the full energy and mark deltas, including the changing mutual
+contact. The theorem does not verify those host operations or mixing.
+
 ### Single-body repeat docking
 
 `ReversibleSampling/RepeatDock.lean` specializes the marked balance proof to

@@ -85,6 +85,12 @@ enum Probe {
         body: usize,
         samples: usize,
         seed: u64,
+        /// Include conditional internal-phase insertion at widths 0.5, 0.75 and 1.
+        #[arg(long)]
+        phase_field_seed: Option<u64>,
+        /// Resample the registered pose population during annealing.
+        #[arg(long)]
+        resample: bool,
         /// Number of intermediate temperature steps per valid draw.
         #[arg(long, default_value_t = 0)]
         anneal: usize,
@@ -180,6 +186,8 @@ fn main() -> Result<()> {
             samples,
             seed,
             anneal,
-        } => site_integral(&dir, body, samples, seed, anneal),
+            phase_field_seed,
+            resample,
+        } => site_integral(&dir, body, samples, seed, anneal, phase_field_seed, resample),
     }
 }

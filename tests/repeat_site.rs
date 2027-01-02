@@ -371,6 +371,75 @@ fn repeated_chain_counts_once_for_each_insertion_role() {
 }
 
 #[test]
+fn paired_repeat_uses_shared_paths_and_atomic_phase_updates() {
+    let xy = |x, y| Pose {
+        position: [x, y, 0.],
+        ..pose(x)
+    };
+    let sites = [xy(3.5, 3.5), xy(7., 3.5)];
+    let d = DockSettings {
+        library: true,
+        sigma_translation: 0.1,
+        sigma_rotation: 0.05,
+        uniform_weight: 0.25,
+        ..Default::default()
+    };
+    let mut rng = StdRng::seed_from_u64(104);
+    let mut accepted = 0;
+    let mut blocked = 0;
+    for trial in 0..100 {
+        let mut poses = vec![xy(0., 3.5), pose(0.), pose(3.5), pose(7.)];
+        poses.extend(sites);
+        let mut mc = build_fixed(
+            poses.clone(),
+            0.,
+            vec![true, true, true, true, false, false],
+        )
+        .with_contact_library(0.8)
+        .unwrap();
+        // One of two directed paths gives both sites. Mixing one site
+        // from each path has only the uniform-pair floor.
+        let volume = 4. / 3. * std::f64::consts::PI * 35_f64.powi(3);
+        let peak = 1. / (std::f64::consts::PI * (d.sigma_translation * d.sigma_rotation).powi(3));
+        let floor = 0.25 / volume.powi(2);
+        let q = mc.repeat_pair_density([4, 5], sites, &d);
+        assert!((q / (floor + 0.75 * peak.powi(2) / 2.) - 1.).abs() < 1e-12);
+        let mixed = [sites[0], xy(3.5, 3.5)];
+        assert!((mc.repeat_pair_density([4, 5], mixed, &d) / floor - 1.).abs() < 1e-12);
+        if trial % 2 == 0 {
+            mc.enable_internal_phase(7, 0.75, &mut rng).unwrap();
+        }
+        if mc.step_repeat_pair(&mut rng, &d).unwrap() {
+            accepted += mc.stats.pair_accepted;
+            assert_eq!(mc.poses()[..4], poses[..4]);
+            assert_ne!(mc.poses()[4], poses[4]);
+            assert_ne!(mc.poses()[5], poses[5]);
+        } else {
+            blocked += mc.stats.hard_rejected;
+            assert_eq!(mc.poses(), poses);
+        }
+        assert!((mc.phase_energy(true) - mc.phase_energy(false)).abs() < 1e-10);
+        assert!((mc.chem_energy() - mc.recompute_chem()).abs() < 1e-10);
+        let contacts = mc
+            .poses()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                mc.poses()[..i]
+                    .iter()
+                    .filter(|q| {
+                        tetramer_mc::math::norm(tetramer_mc::math::sub(p.position, q.position))
+                            <= 3.8
+                    })
+                    .count()
+            })
+            .sum::<usize>();
+        assert_eq!(mc.library(usize::MAX).len(), 2 * contacts);
+    }
+    assert!(accepted > 0 && blocked > 0);
+}
+
+#[test]
 fn repeat_proposal_freezes_spectators_and_counts_all_centers() {
     let d = DockSettings {
         library: true,

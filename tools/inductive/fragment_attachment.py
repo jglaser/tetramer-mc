@@ -21,10 +21,8 @@ SIZES = (2, 4, 8, 12, 16, 24, 32, 48, 64)
 PACKS = {"B1": 56605, "f0": 66033, "f1": 21113}
 
 
-def lattice(cell):
+def lattice_sites():
     """Complete successive rectangular layers, including the first site after 64."""
-    q = cell["poses"][0]["orientation"]
-    spacing = np.min([p["position"] for p in cell["poses"]], axis=0) * 2
     sites = [(0, 0, 0)]
     lengths = [1, 1, 1]
     for axis in (0, 1, 2, 0, 0, 1, 1, 2, 2, 0):
@@ -32,7 +30,13 @@ def lattice(cell):
         layer[axis] = [lengths[axis]]
         sites.extend(product(*layer))
         lengths[axis] += 1
-    return [dict(position=(spacing * s).tolist(), orientation=q) for s in sites]
+    return sites
+
+
+def lattice(cell):
+    q = cell["poses"][0]["orientation"]
+    spacing = np.min([p["position"] for p in cell["poses"]], axis=0) * 2
+    return [dict(position=(spacing * s).tolist(), orientation=q) for s in lattice_sites()]
 
 
 def aggregate(args, seed):

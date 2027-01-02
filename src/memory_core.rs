@@ -108,7 +108,7 @@ rt::check_pending_panic();
 return x_4;
 }
 1 => {
-x_5 = l_ReversibleSampling_MemoryCore_F64_probability___closed__1();
+x_5 = l_ReversibleSampling_MemoryCore_F64_pairDensity___closed__0();
 rt::check_pending_panic();
 return x_5;
 }
@@ -138,7 +138,7 @@ pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_probability___closed__0
 
 
 #[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, clippy::all)]
-unsafe fn l_ReversibleSampling_MemoryCore_F64_probability___closed__1_init() -> f64 {
+unsafe fn l_ReversibleSampling_MemoryCore_F64_pairDensity___closed__0_init() -> f64 {
 let mut __frame = rt::PanicFrame::new();
 let mut x_1: u64 = 0;
 let mut x_2: f64 = 0.0f64;
@@ -148,10 +148,10 @@ rt::check_pending_panic();
 return x_2;
 }
 #[allow(dead_code, non_snake_case, clippy::all)]
-pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_probability___closed__1() -> f64 {
+pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_pairDensity___closed__0() -> f64 {
   thread_local! { static CELL: core::cell::OnceCell<f64> = const { core::cell::OnceCell::new() }; }
   if let Some(v) = CELL.with(|c| c.get().copied()) { return v; }
-  let v = l_ReversibleSampling_MemoryCore_F64_probability___closed__1_init();
+  let v = l_ReversibleSampling_MemoryCore_F64_pairDensity___closed__0_init();
   CELL.with(|c| *c.get_or_init(|| v))
 }
 
@@ -221,6 +221,33 @@ pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_pathLog___closed__0() -
   CELL.with(|c| *c.get_or_init(|| v))
 }
 
+
+#[allow(dead_code, non_snake_case, unused_mut, unused_assignments, unused_variables, unreachable_code, unused_unsafe, clippy::all)]
+pub(crate) unsafe fn l_ReversibleSampling_MemoryCore_F64_pairDensity(mut x_1: f64, mut x_2: f64, mut x_3: f64, mut x_4: f64) -> f64 {
+let mut __frame = rt::PanicFrame::new();
+let mut x_5: f64 = 0.0f64;
+let mut x_6: f64 = 0.0f64;
+let mut x_7: f64 = 0.0f64;
+let mut x_8: f64 = 0.0f64;
+let mut x_9: f64 = 0.0f64;
+let mut x_10: f64 = 0.0f64;
+let mut x_11: f64 = 0.0f64;
+x_5 = l_ReversibleSampling_MemoryCore_F64_pairDensity___closed__0();
+rt::check_pending_panic();
+x_6 = rt::lean_float_mul(x_2, x_2);
+rt::check_pending_panic();
+x_7 = rt::lean_float_div(x_1, x_6);
+rt::check_pending_panic();
+x_8 = rt::lean_float_sub(x_5, x_1);
+rt::check_pending_panic();
+x_9 = rt::lean_float_div(x_4, x_3);
+rt::check_pending_panic();
+x_10 = rt::lean_float_mul(x_8, x_9);
+rt::check_pending_panic();
+x_11 = rt::lean_float_add(x_7, x_10);
+rt::check_pending_panic();
+return x_11;
+}
 
 
 #[doc = "Lean: `ReversibleSampling.MemoryCore.F64.total : Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
@@ -331,6 +358,20 @@ pub fn path_log(residual_sq: f64, paths: f64) -> f64 {
     }
 }
 
+#[doc = "Lean: `ReversibleSampling.MemoryCore.F64.pairDensity : Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+#[::leanfran::exported("ReversibleSampling.MemoryCore.F64.pairDensity")]
+pub fn pair_density(u: f64, volume: f64, count: f64, joint_sum: f64) -> f64 {
+    unsafe {
+        let mut __frame = rt::PanicFrame::new();
+        let __a0: f64 = u;
+        let __a1: f64 = volume;
+        let __a2: f64 = count;
+        let __a3: f64 = joint_sum;
+        let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pairDensity(__a0, __a1, __a2, __a3);
+        __r
+    }
+}
+
 #[doc = "The public functions on handles: an argument is a Rust value or a handle (`&Lean<L>`, `Lean<L>`, `&Local<L>`, `Local<L>`), and the result is a `Lean<L>` that keeps the Lean value without converting it and can be shared between threads."]
 #[allow(unused_imports, clippy::all)]
 pub mod lean {
@@ -424,6 +465,18 @@ pub mod lean {
             let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(residual_sq); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(paths); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pathLog(__a0, __a1);
+            rt::Lean::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`pair_density` on handles. Lean: `ReversibleSampling.MemoryCore.F64.pairDensity : Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+    pub fn pair_density(u: impl rt::IntoLean<f64>, volume: impl rt::IntoLean<f64>, count: impl rt::IntoLean<f64>, joint_sum: impl rt::IntoLean<f64>) -> rt::Lean<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(u); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(volume); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a2: f64 = { let o = rt::IntoLean::<f64>::into_obj(count); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a3: f64 = { let o = rt::IntoLean::<f64>::into_obj(joint_sum); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pairDensity(__a0, __a1, __a2, __a3);
             rt::Lean::from_owned(rt::lean_box_float(__r))
         }
     }
@@ -522,6 +575,18 @@ pub mod local {
             let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(residual_sq); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(paths); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
             let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pathLog(__a0, __a1);
+            rt::Local::from_owned(rt::lean_box_float(__r))
+        }
+    }
+    #[doc = "`pair_density` on handles. Lean: `ReversibleSampling.MemoryCore.F64.pairDensity : Float → Float → Float → Float → Float` (module `ReversibleSampling.MemoryCore`)."]
+    pub fn pair_density(u: impl rt::IntoLean<f64>, volume: impl rt::IntoLean<f64>, count: impl rt::IntoLean<f64>, joint_sum: impl rt::IntoLean<f64>) -> rt::Local<f64> {
+        unsafe {
+            let mut __frame = rt::PanicFrame::new();
+            let __a0: f64 = { let o = rt::IntoLean::<f64>::into_obj(u); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a1: f64 = { let o = rt::IntoLean::<f64>::into_obj(volume); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a2: f64 = { let o = rt::IntoLean::<f64>::into_obj(count); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __a3: f64 = { let o = rt::IntoLean::<f64>::into_obj(joint_sum); let v = rt::lean_unbox_float(o); rt::lean_dec(o); v };
+            let __r: f64 = l_ReversibleSampling_MemoryCore_F64_pairDensity(__a0, __a1, __a2, __a3);
             rt::Local::from_owned(rt::lean_box_float(__r))
         }
     }

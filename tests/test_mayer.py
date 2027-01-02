@@ -32,11 +32,15 @@ import field_crossing as crossing  # noqa: E402
 from solubility_screen import saturation  # noqa: E402
 from solid_validation import integrate_low  # noqa: E402
 import fragment_attachment as attachment  # noqa: E402
+import phase_site  # noqa: E402
 from crossing_summary import low_table  # noqa: E402
 from thermal_selection import cells, free_energy, parameters, perturbations  # noqa: E402
 from scipy.sparse import csr_matrix  # noqa: E402
 from nucleus_screen import registered_components  # noqa: E402
-from field_assembly import complete_faces, extensions  # noqa: E402
+from field_assembly import complete_faces, extensions, seed_poses, terrace  # noqa: E402
+from terrace_feed import refresh  # noqa: E402
+import solvent_repeat  # noqa: E402
+import loop_response  # noqa: E402
 import joint_site  # noqa: E402
 import negative_factorial as negatives  # noqa: E402
 from factorial_eval import paired_summary  # noqa: E402
@@ -72,6 +76,15 @@ class MayerTest(unittest.TestCase):
     def test_aggregate_control_avoids_removing_articulation_site(self):
         edges = [(0, 1), (1, 2), (2, 0), (0, 3), (0, 4)]
         self.assertIn(attachment.removable(5, edges), (1, 2))
+
+    def test_resampled_site_uses_independent_block_masses(self):
+        unit = 1 / (8 * 6.02214076e-10)
+        rows = [{"K": k * unit} for k in (0.5, 0.5, 1.5, 1.5)]
+        stats = phase_site.estimate(rows, True)
+        self.assertAlmostEqual(stats["attachment"], 0)
+        self.assertAlmostEqual(stats["peak_block"], 0.375)
+        self.assertAlmostEqual(stats["half_gap"], np.log(3))
+        self.assertNotIn("ess", stats)
 
     def test_attachment_averages_mass_before_log_and_flags_dominant_draw(self):
         blocks = [
@@ -904,6 +917,91 @@ class MayerTest(unittest.TestCase):
         for p, x in zip(poses, xyz, strict=True):
             p["position"] = (x * [10, 12, 14]).tolist()
         self.assertEqual(complete_faces(poses, edges, library), [])
+
+    def test_loop_gain_matches_direct_phase_integration(self):
+        theta = 2 * np.pi * np.arange(256) / 256
+        kernel = sum(
+            np.exp(-0.5 * ((theta + 2 * np.pi * n) / 0.5) ** 2)
+            for n in range(-3, 4)
+        )
+        kernel /= kernel.mean()
+        closure = np.fft.ifft(np.fft.fft(kernel) ** 4).real / len(theta) ** 3
+        for variance in (0.5, 1, 4):
+            density = sum(
+                np.exp(-0.5 * (theta + 2 * np.pi * n) ** 2 / variance)
+                for n in range(-5, 6)
+            )
+            self.assertAlmostEqual(
+                loop_response.gain(variance), np.average(np.log(closure), weights=density)
+            )
+        self.assertAlmostEqual(loop_response.gain(0), np.log(closure[0]))
+
+    def test_loop_excludes_chords_and_reversed_copies(self):
+        rim = [(2, 1), (3, 2), (0, 3), (0, 1)]
+        self.assertEqual(list(loop_response.squares(rim)), [(0, 1, 2, 3)])
+        self.assertEqual(list(loop_response.squares(rim + [(0, 2)])), [])
+
+    def test_solvent_square_two_opposite_lens_pairs(self):
+        x, r = np.zeros((1, 3)), np.ones(1)
+        u, v = np.eye(3)[:2] * 1.6
+        gaps, bounds = solvent_repeat.square(x, r, u, v, [1])
+        gap = np.sqrt(2) * 1.6 - 2
+        volume = 2 * np.pi * 0.2**2 * (1 - 0.2 / 3)
+        np.testing.assert_allclose(gaps, gap)
+        self.assertAlmostEqual(bounds[0], 2 * volume**2 * np.exp(-gap) / (8 * np.pi))
+        with self.assertRaisesRegex(ValueError, "diagonal"):
+            solvent_repeat.square(x, r, u / 2, v / 2, [1])
+
+    def test_feed_preserves_connected_boundary_and_distant_monomers(self):
+        poses = [
+            pose(np.array([x, 0.0, 0.0]), np.eye(3))
+            for x in (490, 530, 570, 800, 840, 940)
+        ]
+        after, ids = refresh(
+            poses, [(0, 1), (1, 2), (3, 4)], 1851, 45, np.random.default_rng(1)
+        )
+        self.assertEqual(ids, [3, 4])
+        for i in (0, 1, 2, 5):
+            self.assertIs(after[i], poses[i])
+        for i in ids:
+            x = np.array(after[i]["position"])
+            self.assertTrue(500 < np.linalg.norm(x) < 1806)
+            for j, p in enumerate(after):
+                if i != j:
+                    self.assertGreater(np.linalg.norm(x - p["position"]), 94)
+
+    def test_terrace_island_and_replacement(self):
+        cell = {"poses": [{"position": [5, 6, 7], "orientation": [1, 0, 0, 0]}]}
+        poses = attachment.lattice(cell)
+        axes = [(0, i) for i in (1, 2, 4)]
+        library = stability.relative(poses, axes + [(j, i) for i, j in axes])
+        island = seed_poses(poses, 68)
+        self.assertEqual(
+            {tuple(p["position"]) for p in island[64:]},
+            {(40, y, z) for y in (0, 12) for z in (0, 14)},
+        )
+        anchors = [i for i, p in enumerate(island[:64]) if p["position"][0] == 30]
+        edges = [(anchors[0], 64), (65, anchors[1])]
+        self.assertEqual(
+            terrace(island, edges, library, 65), {"occupied": 2, "original": 1}
+        )
+        self.assertEqual(terrace(island, [], library, 65)["occupied"], 0)
+
+    def test_large_cube_face_requires_interior_bonds(self):
+        cell = {"poses": [{"position": [5, 6, 7], "orientation": [1, 0, 0, 0]}]}
+        poses = attachment.lattice(cell)
+        axes = [(0, i) for i in (1, 2, 4)]
+        library = stability.relative(poses, axes + [(j, i) for i, j in axes])
+        xyz = np.array([p["position"] for p in poses]) / [10, 12, 14]
+        edges = [
+            (i, j)
+            for i in range(80)
+            for j in range(i)
+            if np.linalg.norm(xyz[i] - xyz[j]) == 1
+        ]
+        self.assertEqual(len(complete_faces(poses, edges, library, 64)), 1)
+        edges.remove((70, 69))
+        self.assertEqual(complete_faces(poses, edges, library, 64), [])
 
     def test_fragment_graph_separates_replacements_and_misregistered_edges(self):
         p = [pose(np.array([x, 0.0, 0.0]), np.eye(3)) for x in (0, 3.8, 7.6)]

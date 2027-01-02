@@ -8,6 +8,30 @@ namespace ReversibleSampling.RepeatDock
 
 open Finset PhysicsCore MemoryCore PoissonMemory
 
+/-- One ordered mobile pair, with the same spectator templates in both directions.
+Each template contributes a product, not two independently mixed marginals.
+The common factor is the state-independent ordered-pair selection probability. -/
+theorem pair_balance {I : Type*} (templates : Finset I)
+    (a b c d : I → ℝ) (u volume common x y floor prior rate old new slots : ℝ)
+    (n k : ℕ) (ho : 0 < old) (hn : 0 < new) (hs : Real.exp slots = new / old)
+    (hu : 0 < u) (hu' : u ≤ 1) (hv : 0 < volume)
+    (hab : ∀ i ∈ templates, 0 ≤ a i * b i) (hcd : ∀ i ∈ templates, 0 ≤ c i * d i) :
+    let qf := pairDensity 1 u volume (templates.card : ℝ) (∑ i ∈ templates, a i * b i)
+    let qr := pairDensity 1 u volume (templates.card : ℝ) (∑ i ∈ templates, c i * d i)
+    Real.exp (-x) * Real.exp (-memoryRate floor prior rate n) * old * (common * qf) *
+      probability Real.exp 0 1 (logRatio (y - x) (countDelta rate n k + slots)
+        (Real.log qr - Real.log qf)) =
+    Real.exp (-y) * Real.exp (-memoryRate floor prior rate k) * new * (common * qr) *
+      probability Real.exp 0 1 (logRatio (x - y) (countDelta rate k n + -slots)
+        (Real.log qf - Real.log qr)) := by
+  intro qf qr
+  have pos (s : ℝ) (h : 0 ≤ s) : 0 < pairDensity 1 u volume (templates.card : ℝ) s :=
+    add_pos_of_pos_of_nonneg (div_pos hu (mul_pos hv hv))
+      (mul_nonneg (sub_nonneg.mpr hu') (div_nonneg h (Nat.cast_nonneg _)))
+  have hf : 0 < qf := pos _ (sum_nonneg hab)
+  have hr : 0 < qr := pos _ (sum_nonneg hcd)
+  linear_combination common * core_flow_balance x y floor prior rate old new slots qf qr n k ho hn hf hr hs
+
 theorem kernel_swap (u v c angular : ℝ) :
     repeatKernel Real.exp 1 (1/2) 4 16 angular u v c =
     repeatKernel Real.exp 1 (1/2) 4 16 angular v u c := by

@@ -23,6 +23,10 @@ namespace ReversibleSampling.MemoryCore
     (solv well like chemistry memory logOld logNew : α) : α :=
   logRatio (solv + well + like + chemistry) memory (logOld - logNew)
 
+@[inline] def pairDensity {α : Type} [Mul α] [Add α] [Sub α] [Div α]
+    (one u volume count jointSum : α) : α :=
+  u / (volume * volume) + (one - u) * (jointSum / count)
+
 @[inline] def pathLog {α : Type} [Neg α] [Sub α] [Div α] (log : α → α)
     (two residualSq paths : α) : α :=
   -residualSq / two - log paths
@@ -44,6 +48,8 @@ def slotDelta (old new : Float) : Float := MemoryCore.slotDelta Float.log old ne
 def logRatio (energy memory proposal : Float) : Float := MemoryCore.logRatio energy memory proposal
 def dockLogRatio (solv well like chemistry memory logOld logNew : Float) : Float :=
   MemoryCore.dockLogRatio solv well like chemistry memory logOld logNew
+def pairDensity (u volume count jointSum : Float) : Float :=
+  MemoryCore.pairDensity (1 : UInt64).toFloat u volume count jointSum
 def pathLog (residualSq paths : Float) : Float :=
   MemoryCore.pathLog Float.log (2 : UInt64).toFloat residualSq paths
 -- Avoid pulling arbitrary-precision Nat conversion into the generated hot path.

@@ -2675,6 +2675,14 @@ pub struct MoveStats {
     pub repeat_valid: u64,
     #[serde(default)]
     pub repeat_accepted: u64,
+    #[serde(default)]
+    pub pair_attempts: u64,
+    #[serde(default)]
+    pub pair_draws: u64,
+    #[serde(default)]
+    pub pair_valid: u64,
+    #[serde(default)]
+    pub pair_accepted: u64,
     /// Sums over valid repeat draws with reverse support, excluding uniform draws.
     #[serde(default)]
     pub repeat_log_proposal_sum: f64,
@@ -2707,6 +2715,7 @@ pub struct MoveStats {
 
 /// Sparse update of pairwise cache + optional patch contacts for a single moved body `b`.
 struct SingleBodyDelta {
+    phase: Option<internal_phase::Change>,
     dp_well: i64,
     dc_chem: f64,
     old_neighbors: Vec<usize>,
@@ -2722,6 +2731,7 @@ struct PairCache {
 }
 
 pub struct MorphMc {
+    phase: Option<internal_phase::State>,
     tree: SphereTree,
     wall: Container,
     solv: SolvationState,
@@ -2817,6 +2827,7 @@ impl MorphMc {
             contact: Vec::new(),
             memory: None,
             stats: MoveStats::default(),
+            phase: None,
         };
         for (b, &p) in s.poses.iter().enumerate() {
             ensure!(s.wall.contains(p), "body {b} outside the wall");
@@ -5591,6 +5602,7 @@ impl MorphMc {
             0.0
         };
         SingleBodyDelta {
+            phase: self.phase.as_ref().map(|s| s.change(self, b, new)),
             dp_well: wp_new as i64 - wp_old as i64,
             dc_chem: (ch_new_pair - ch_old_pair) + coop_delta,
             old_neighbors,
@@ -5605,6 +5617,9 @@ impl MorphMc {
         old_like_neighbors: &[usize],
         new_likes: &[(usize, f64)],
     ) {
+        if let Some(change) = delta.phase {
+            self.phase.as_mut().unwrap().commit(b, change);
+        }
         let has_coop = !self.patch.is_empty();
         for &c in &delta.old_neighbors {
             self.pair_cache[b][c].well = 0;
@@ -5742,7 +5757,8 @@ impl MorphMc {
         let (dl, old_likes, new_likes) = self.single_body_like_delta(b, old, new);
         let update = self.solv.propose(&[(b, new)])?;
         let (dm, sums, n_entries, partners) = self.memory_delta(b, new);
-        let de = update.delta + d_well + self.like.weight * dl + delta.dc_chem;
+        let de = update.delta + d_well + self.like.weight * dl + delta.dc_chem
+            + delta.phase.as_ref().map_or(0., |p| p.energy);
         let a = memory_core::log_ratio(de, dm, 0.);
         ensure!(!a.is_nan(), "NaN energy change");
         if accept_log_ratio(a, rng) {
@@ -5898,6 +5914,46 @@ impl MorphMc {
         )
     }
 
+    fn uniform_dock_pose(&self, rng: &mut StdRng) -> Pose {
+        let r = self.wall.radius;
+        let position = loop {
+            let x: Vec3 = std::array::from_fn(|_| (2. * rng.random::<f64>() - 1.) * r);
+            if norm(x) <= r {
+                break x;
+            }
+        };
+        let q: [f64; 4] = std::array::from_fn(|_| StandardNormal.sample(rng));
+        let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
+        Pose { position, orientation: q.map(|x| x / n) }
+    }
+
+    fn gaussian_dock_pose(rng: &mut StdRng, d: &DockSettings, pa: Pose, c: Pose) -> Option<Pose> {
+        let t: Vec3 = std::array::from_fn(|k| {
+            let z: f64 = StandardNormal.sample(rng);
+            c.position[k] + z * d.sigma_translation
+        });
+        let w: Vec3 = std::array::from_fn(|_| {
+            let z: f64 = StandardNormal.sample(rng);
+            z * d.sigma_rotation
+        });
+        let theta = norm(w);
+        if !dock_supported(sub(t, c.position), theta, d.sigma_translation) {
+            return None;
+        }
+        let e = if theta == 0. {
+            [1., 0., 0., 0.]
+        } else {
+            let s = (theta / 2.).sin() / theta;
+            [(theta / 2.).cos(), w[0] * s, w[1] * s, w[2] * s]
+        };
+        let rrel = matmul(rotation(c.orientation), rotation(e));
+        let ra = rotation(pa.orientation);
+        Some(Pose {
+            position: add(pa.position, matvec(ra, t)),
+            orientation: quaternion(matmul(ra, rrel)),
+        })
+    }
+
     /// One docking Metropolis-Hastings step on a uniformly chosen non-fixed body.
     pub fn step_dock(&mut self, rng: &mut StdRng, d: &DockSettings) -> Result<bool> {
         self.step_dock_impl(rng, d, false)
@@ -5958,19 +6014,7 @@ impl MorphMc {
         let copied = repeat && !uniform;
         self.stats.repeat_draws += u64::from(copied);
         let new = if uniform {
-            let r = self.wall.radius;
-            let position = loop {
-                let x: Vec3 = std::array::from_fn(|_| (2. * rng.random::<f64>() - 1.) * r);
-                if norm(x) <= r {
-                    break x;
-                }
-            };
-            let q: [f64; 4] = std::array::from_fn(|_| StandardNormal.sample(rng));
-            let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
-            Pose {
-                position,
-                orientation: q.map(|x| x / n),
-            }
+            self.uniform_dock_pose(rng)
         } else if let Some(m) = &d.learned {
             let anchors: Vec<Pose> = (0..self.poses.len())
                 .filter(|&a| a != b)
@@ -6002,30 +6046,10 @@ impl MorphMc {
                 }
                 c
             };
-            let t: Vec3 = std::array::from_fn(|k| {
-                let z: f64 = StandardNormal.sample(rng);
-                c.position[k] + z * d.sigma_translation
-            });
-            let w: Vec3 = std::array::from_fn(|_| {
-                let z: f64 = StandardNormal.sample(rng);
-                z * d.sigma_rotation
-            });
-            let theta = norm(w);
-            if !dock_supported(sub(t, c.position), theta, d.sigma_translation) {
+            let Some(pose) = Self::gaussian_dock_pose(rng, d, pa, c) else {
                 return Ok(false);
-            }
-            let e = if theta == 0. {
-                [1., 0., 0., 0.]
-            } else {
-                let s = (theta / 2.).sin() / theta;
-                [(theta / 2.).cos(), w[0] * s, w[1] * s, w[2] * s]
             };
-            let rrel = matmul(rotation(c.orientation), rotation(e));
-            let ra = rotation(pa.orientation);
-            Pose {
-                position: add(pa.position, matvec(ra, t)),
-                orientation: quaternion(matmul(ra, rrel)),
-            }
+            pose
         };
         self.finish_dock(rng, b, new, copied, |mc| {
             Some(if repeat {
@@ -6063,14 +6087,15 @@ impl MorphMc {
         let (dl, old_likes, new_likes) = self.single_body_like_delta(b, old, new);
         let update = self.solv.propose(&[(b, new)])?;
         let (dm, sums, n_entries, partners) = self.memory_delta(b, new);
+        let phase_energy = delta.phase.as_ref().map_or(0., |p| p.energy);
         let a = memory_core::dock_log_ratio(
-            update.delta, d_well, self.like.weight * dl, delta.dc_chem, dm, log_old, log_new,
+            update.delta, d_well, self.like.weight * dl, delta.dc_chem + phase_energy, dm, log_old, log_new,
         );
         ensure!(!a.is_nan(), "NaN docking acceptance");
         if copied {
             self.stats.repeat_log_proposal_sum += log_old - log_new;
             self.stats.repeat_log_target_sum += memory_core::log_ratio(
-                update.delta + d_well + self.like.weight * dl + delta.dc_chem, dm, 0.,
+                update.delta + d_well + self.like.weight * dl + delta.dc_chem + phase_energy, dm, 0.,
             );
             self.stats.repeat_acceptance_sum += memory_core::probability(a);
         }
@@ -6808,6 +6833,7 @@ impl MorphMc {
         &self,
         in_cluster: &[bool],
         moves: &[(usize, Pose)],
+        flexible: bool,
     ) -> (f64, Vec<f64>, usize, Vec<(usize, usize, bool)>) {
         if self.contact_gap.is_none() {
             return (0., Vec::new(), 0, Vec::new());
@@ -6847,6 +6873,23 @@ impl MorphMc {
                         new_g.push(rel_pose(q, p_new));
                     }
                 }
+            }
+        }
+        // Rigid transport preserves internal transforms; paired draws do not.
+        if flexible {
+            let [(a, p), (b, q)] = *moves else { unreachable!() };
+            let old = self.contact[a][b];
+            let new = self.in_contact_poses(p, q);
+            if old != new {
+                updates.push((a, b, new));
+            }
+            if has_mem && old {
+                old_g.push(rel_pose(self.poses[a], self.poses[b]));
+                old_g.push(rel_pose(self.poses[b], self.poses[a]));
+            }
+            if has_mem && new {
+                new_g.push(rel_pose(p, q));
+                new_g.push(rel_pose(q, p));
             }
         }
         let Some(mem) = &self.memory else {
@@ -6892,6 +6935,18 @@ impl MorphMc {
         }
     }
 
+    fn multi_reach(&self) -> f64 {
+        let cut = if self.chem.has_cooperativity() {
+            8.0
+        } else if self.chem.has_solvation() {
+            6.6
+        } else {
+            6.0
+        };
+        (2. * self.tree.bound + self.well.width.max(self.like.cutoff).max(cut))
+            .max(2. * self.charge_extent + self.like.cutoff)
+    }
+
     /// Fortuin-Kasteleyn (FK) rigid cluster step (`formal/ReversibleSampling/FkClusterMove.lean`):
     ///
     /// 1. Pick a random mobile seed body `b0` uniformly from free bodies.
@@ -6912,6 +6967,7 @@ impl MorphMc {
         cs: &ClusterSettings,
         dock: Option<&DockSettings>,
     ) -> Result<bool> {
+        ensure!(self.phase.is_none(), "internal phases require single-body moves");
         let n = self.poses.len();
         let free: Vec<usize> = (0..n).filter(|&b| !self.fixed[b]).collect();
         ensure!(!free.is_empty(), "no mobile body");
@@ -6923,22 +6979,7 @@ impl MorphMc {
         let mut members = vec![b0];
         let mut queue = std::collections::VecDeque::from([b0]);
         let mut pinned = false;
-        let max_chem_cut = if self.chem.has_cooperativity() {
-            8.0
-        } else if self.chem.has_solvation() {
-            6.6
-        } else {
-            5.25
-        };
-        let like_reach = 2. * self.charge_extent + self.like.cutoff;
-        let max_reach = (2. * self.tree.bound
-            + self
-                .well
-                .width
-                .max(self.like.cutoff)
-                .max(max_chem_cut)
-                .max(6.0))
-        .max(like_reach);
+        let max_reach = self.multi_reach();
 
         if cs.fk_beta > 0. {
             while let Some(u) = queue.pop_front() {
@@ -7213,6 +7254,27 @@ impl MorphMc {
             return Ok(false);
         }
 
+        let accepted = self.finish_multi(rng, moves, &in_cluster, Some(cs.fk_beta), log_q_ratio)?;
+        if accepted {
+            self.stats.cluster_accepted += 1;
+            self.stats.cluster_multibody_accepted += 1;
+            self.stats.cluster_dock_accepted += u64::from(use_dock);
+            self.stats.cluster_reinsertion_accepted += u64::from(is_reinsertion);
+        }
+        Ok(accepted)
+    }
+
+    // None denotes a flexible pair rather than a rigid FK cluster.
+    fn finish_multi(
+        &mut self,
+        rng: &mut StdRng,
+        moves: Vec<(usize, Pose)>,
+        in_cluster: &[bool],
+        fk: Option<f64>,
+        log_q_ratio: f64,
+    ) -> Result<bool> {
+        let n = self.poses.len();
+        let max_reach = self.multi_reach();
         let hard_reach = 2. * self.tree.bound;
         let hard_r2 = hard_reach * hard_reach;
         let placed_moves: Vec<(usize, Placed)> =
@@ -7325,21 +7387,21 @@ impl MorphMc {
                 dp += wp_new - wp_old;
                 dl += lk_new - lk_old;
                 dc += ch_new - ch_old;
-                if cs.fk_beta > 0. {
+                if let Some(beta) = fk.filter(|&b| b > 0.) {
                     let e_old =
                         -self.well.epsilon * (wp_old as f64) + self.like.weight * lk_old + ch_old;
                     let e_new =
                         -self.well.epsilon * (wp_new as f64) + self.like.weight * lk_new + ch_new;
-                    fk_log_survival_diff += cs.fk_beta * (e_new.min(0.) - e_old.min(0.));
+                    fk_log_survival_diff += beta * (e_new.min(0.) - e_old.min(0.));
                 }
             }
         }
-        // Account for any tiny floating-point boundary shift on internal pairs (b1 < b2 in C).
+        // Rigid moves only have roundoff drift; flexible pairs can form or break a contact.
         for (idx1, &(b1, p1_new)) in moves.iter().enumerate() {
             let p1_old = self.poses[b1];
             for &(b2, p2_new) in &moves[idx1 + 1..] {
                 let p2_old = self.poses[b2];
-                if norm(sub(p1_old.position, p2_old.position)) > max_reach {
+                if fk.is_some() && norm(sub(p1_old.position, p2_old.position)) > max_reach {
                     continue;
                 }
                 let (wp12_new, ch12_new, p_b1, p_b2) =
@@ -7421,8 +7483,11 @@ impl MorphMc {
 
         let d_well = -self.well.epsilon * dp as f64;
         let update = self.solv.propose(&moves)?;
-        let (dm, sums, n_entries, contact_updates) = self.memory_delta_multi(&in_cluster, &moves);
-        let de_total = update.delta + d_well + self.like.weight * dl + dc;
+        let (dm, sums, n_entries, contact_updates) =
+            self.memory_delta_multi(in_cluster, &moves, fk.is_none());
+        let phases = self.phase.as_ref().map(|state| state.pair_change(self, &moves));
+        let phase_delta = phases.as_ref().map_or(0., |c| c[0].energy + c[1].energy);
+        let de_total = update.delta + d_well + self.like.weight * dl + dc + phase_delta;
         let log_acc = memory_core::log_ratio(de_total - fk_log_survival_diff, dm, log_q_ratio);
         ensure!(!log_acc.is_nan(), "NaN cluster move acceptance");
         if accept_log_ratio(log_acc, rng) {
@@ -7440,6 +7505,12 @@ impl MorphMc {
                     self.patch[v][u] = pv;
                 }
             }
+            if let Some(changes) = phases {
+                let state = self.phase.as_mut().unwrap();
+                for (&(b, _), change) in moves.iter().zip(changes) {
+                    state.commit(b, change);
+                }
+            }
             for (b, p_new) in moves {
                 let old_pos = self.poses[b].position;
                 self.body_grid.relocate(b, &old_pos, &p_new.position);
@@ -7448,14 +7519,6 @@ impl MorphMc {
             }
             self.commit_memory_multi(sums, n_entries, &contact_updates);
             self.stats.accepted += 1;
-            self.stats.cluster_accepted += 1;
-            self.stats.cluster_multibody_accepted += u64::from(is_multibody);
-            if use_dock {
-                self.stats.cluster_dock_accepted += 1;
-            }
-            if is_reinsertion {
-                self.stats.cluster_reinsertion_accepted += 1;
-            }
             return Ok(true);
         }
         Ok(false)
@@ -7474,6 +7537,7 @@ impl MorphMc {
     /// 5. Gate the collective move by the exact residual energy change (including many-body
     ///    morphometric solvation `self.solv.propose(&moves)` and Poisson memory `dm`).
     pub fn step_gca(&mut self, rng: &mut StdRng, fk_beta: f64) -> Result<bool> {
+        ensure!(self.phase.is_none(), "internal phases require single-body moves");
         let n = self.poses.len();
         let free: Vec<usize> = (0..n).filter(|&b| !self.fixed[b]).collect();
         ensure!(!free.is_empty(), "no mobile body");
@@ -7665,6 +7729,7 @@ impl MorphMc {
                 0.0
             };
             let delta = SingleBodyDelta {
+                phase: None,
                 dp_well: wp_new as i64 - wp_old as i64,
                 dc_chem: (ch_new_pair - ch_old_pair) + coop_delta,
                 old_neighbors,
@@ -7883,7 +7948,7 @@ impl MorphMc {
 
         let d_well = -self.well.epsilon * dp as f64;
         let update = self.solv.propose(&moves)?;
-        let (dm, sums, n_entries, contact_updates) = self.memory_delta_multi(&in_cluster, &moves);
+        let (dm, sums, n_entries, contact_updates) = self.memory_delta_multi(&in_cluster, &moves, false);
         let de_total = update.delta + d_well + self.like.weight * dl + dc;
         let log_acc = memory_core::log_ratio(de_total - fk_log_survival_diff, dm, 0.);
         ensure!(!log_acc.is_nan(), "NaN GCA acceptance");
@@ -7997,6 +8062,7 @@ pub fn scaled(v: Vec3, s: f64) -> Vec3 {
 }
 
 pub mod crystal_balance;
+mod internal_phase;
 mod repeat;
 pub mod periodic_crystal;
 

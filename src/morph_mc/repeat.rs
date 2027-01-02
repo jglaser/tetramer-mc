@@ -53,6 +53,152 @@ fn neighbors(row: &[PatchContact]) -> impl Iterator<Item = usize> + '_ {
 }
 
 impl MorphMc {
+    // Copy B->A onto both C and D of a spectator path A-B-C-D. Keep
+    // duplicate labels: a draw is uniform over paths, not unique poses.
+    fn pair_centers(&self, moving: &[bool]) -> Vec<[Pose; 2]> {
+        let graph: Vec<Vec<_>> = self
+            .contact
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                if moving[i] {
+                    return Vec::new();
+                }
+                row.iter()
+                    .enumerate()
+                    .filter_map(|(j, &hit)| (hit && !moving[j]).then_some(j))
+                    .collect()
+            })
+            .collect();
+        paths(&graph, moving)
+            .map(|[a, b, c, d]| {
+                let g = rel_pose(self.poses[b], self.poses[a]);
+                [c, d].map(|i| Pose {
+                    position: self.poses[i].apply(g.position),
+                    orientation: quat_mul(self.poses[i].orientation, g.orientation),
+                })
+            })
+            .collect()
+    }
+
+    fn pair_density(&self, x: [Pose; 2], d: &DockSettings, centers: &[[Pose; 2]]) -> f64 {
+        if x.iter()
+            .any(|p| crate::math::norm(p.position) > self.wall.radius)
+        {
+            return 0.;
+        }
+        let volume = 4. / 3. * std::f64::consts::PI * self.wall.radius.powi(3);
+        let limit = physics_core::translation_limit(d.sigma_translation);
+        let mut sum = 0.;
+        for pair in centers {
+            let dt = sub(x[0].position, pair[0].position);
+            if !physics_core::in_support(dot(dt, dt), limit) {
+                continue;
+            }
+            let log_g = |i: usize| {
+                Self::gaussian_log_mixture(
+                    d,
+                    &[(pair[i], 1.)],
+                    1.,
+                    0.,
+                    f64::NEG_INFINITY,
+                    1,
+                    std::iter::once(x[i]),
+                )
+            };
+            sum += (log_g(0) + log_g(1)).exp();
+        }
+        memory_core::pair_density(d.uniform_weight, volume, centers.len() as f64, sum)
+    }
+
+    /// Joint density for an ordered pair, or zero for an empty (stay-put) proposal.
+    pub fn repeat_pair_density(&self, labels: [usize; 2], x: [Pose; 2], d: &DockSettings) -> f64 {
+        let mut moving = vec![false; self.poses.len()];
+        for b in labels {
+            moving[b] = true;
+        }
+        let centers = self.pair_centers(&moving);
+        if centers.is_empty() {
+            return 0.;
+        }
+        self.pair_density(x, d, &centers)
+    }
+
+    /// One joint independence draw with both mobile labels removed from the template graph.
+    pub fn step_repeat_pair(&mut self, rng: &mut StdRng, d: &DockSettings) -> Result<bool> {
+        let mut free: Vec<_> = (0..self.poses.len()).filter(|&i| !self.fixed[i]).collect();
+        ensure!(
+            free.len() >= 2
+                && self.contact_gap.is_some()
+                && self.chem.endpoint_repeat == 0.
+                && d.sigma_translation.is_finite()
+                && d.sigma_translation > 0.
+                && d.sigma_rotation.is_finite()
+                && d.sigma_rotation > 0.
+                && d.uniform_weight > 0.
+                && d.uniform_weight < 1.,
+            "paired docking requires two mobile bodies, contacts, positive widths, uniform weight in (0,1) and no repeat energy"
+        );
+        self.stats.attempts += 1;
+        self.stats.dock_attempts += 1;
+        self.stats.pair_attempts += 1;
+        let a = free.swap_remove(rng.random_range(0..free.len()));
+        let b = free[rng.random_range(0..free.len())];
+        let mut moving = vec![false; self.poses.len()];
+        moving[a] = true;
+        moving[b] = true;
+        let centers = self.pair_centers(&moving);
+        if centers.is_empty() {
+            return Ok(false);
+        }
+        let copied = rng.random::<f64>() >= d.uniform_weight;
+        let new = if copied {
+            self.stats.pair_draws += 1;
+            let id = Pose {
+                position: [0.; 3],
+                orientation: [1., 0., 0., 0.],
+            };
+            let [Some(p), Some(q)] = centers[rng.random_range(0..centers.len())]
+                .map(|c| Self::gaussian_dock_pose(rng, d, id, c))
+            else {
+                return Ok(false);
+            };
+            [p, q]
+        } else {
+            [self.uniform_dock_pose(rng), self.uniform_dock_pose(rng)]
+        };
+        // For an off-center shape, atom containment alone need not put
+        // the pose origin inside the support of the uniform branch.
+        let old = [self.poses[a], self.poses[b]];
+        if !new.iter().all(|&p| self.wall.contains(p))
+            || old
+                .iter()
+                .chain(&new)
+                .any(|p| crate::math::norm(p.position) > self.wall.radius)
+        {
+            self.stats.wall_rejected += 1;
+            return Ok(false);
+        }
+        let qr = self.pair_density(old, d, &centers);
+        let qf = self.pair_density(new, d, &centers);
+        ensure!(
+            qr.is_finite() && qf.is_finite() && qr > 0. && qf > 0.,
+            "invalid pair density"
+        );
+        let hard_before = self.stats.hard_rejected;
+        let accepted = self.finish_multi(
+            rng,
+            vec![(a, new[0]), (b, new[1])],
+            &moving,
+            None,
+            qr.ln() - qf.ln(),
+        )?;
+        self.stats.pair_valid += u64::from(copied && self.stats.hard_rejected == hard_before);
+        self.stats.pair_accepted += u64::from(copied && accepted);
+        self.stats.dock_accepted += u64::from(accepted);
+        Ok(accepted)
+    }
+
     /// Choose a labeled A-B-C-D path and nudge D toward a copy of AB on C.
     /// Reverse with the same path and direction, not a newly selected label.
     pub fn step_repeat_local(&mut self, rng: &mut StdRng, d: &DockSettings) -> Result<bool> {

@@ -391,7 +391,10 @@ pub fn site_bank(dir: &Path, samples: usize, seed: u64, pair_basis: bool) -> Res
     Ok(())
 }
 
-pub fn site_integral(dir: &Path, b: usize, samples: usize, seed: u64, anneal: usize) -> Result<()> {
+pub fn site_integral(
+    dir: &Path, b: usize, samples: usize, seed: u64, anneal: usize,
+    phase_field_seed: Option<u64>, resample: bool,
+) -> Result<()> {
     let read = |name| fs::read(dir.join(name));
     let tree = SphereTree::new(serde_json::from_slice(&read("shape.json")?)?)?;
     let chem: ChemistryModel = serde_json::from_slice(&read("endpoint.json")?)?;
@@ -404,9 +407,17 @@ pub fn site_integral(dir: &Path, b: usize, samples: usize, seed: u64, anneal: us
         ..center
     };
     poses[b] = far;
-    let mc = build(&tree, &chem, 1000., poses)?;
+    let mut mc = build(&tree, &chem, 1000., poses)?;
     ensure!(mc.body_grid.near(&far.position).all(|i| i == b));
     ensure!(mc.hard_valid(b, center));
+    let mut phase_rng = StdRng::seed_from_u64(seed ^ 0x4a7d_98f2);
+    let mut phases = Vec::new();
+    if let Some(field) = phase_field_seed {
+        for width in [0.5, 0.75, 1.] {
+            mc.enable_internal_phase(field, width, &mut phase_rng)?;
+            phases.push((width, mc.phase.take().unwrap(), 0., 0., 0_f64));
+        }
+    }
     let native = mc.single_body_well_and_chem_delta(b, far, center);
     let neighbors: Vec<_> = native.new_pairs.iter().map(|p| p.0).collect();
     ensure!(!neighbors.is_empty());
@@ -427,44 +438,102 @@ pub fn site_integral(dir: &Path, b: usize, samples: usize, seed: u64, anneal: us
             .any(|pair| neighbors.contains(&pair.0))
             .then_some(change.dc_chem)
     };
+    let transition = |rng: &mut StdRng, p: &mut Pose, e: &mut f64, beta: f64| {
+        let size = [0.06, 0.25, 0.8][rng.random_range(0..3)];
+        let angle: f64 = size * 0.08;
+        let [x, y, z] = scale(axis(rng), (angle / 2.).sin());
+        let next = Pose {
+            position: add(p.position, scale(axis(rng), size)),
+            orientation: quat_mul(p.orientation, [(angle / 2.).cos(), x, y, z]),
+        };
+        if norm(sub(next.position, center.position)) <= 4.
+            && quat_abs_dot(next.orientation, center.orientation) >= 12.5_f64.to_radians().cos()
+            && let Some(en) = energy(next)
+            && accept_log_ratio(beta * (*e - en), rng)
+        {
+            *p = next;
+            *e = en;
+        }
+    };
+    let mut record = |p, w: f64| {
+        for (_, state, total, sq, max) in &mut phases {
+            let weight = w * state.insertion_factor(&mc, b, p, &mut phase_rng);
+            *total += weight;
+            *sq += weight * weight;
+            *max = max.max(weight);
+        }
+        sum += w;
+        squares += w * w;
+        peak = peak.max(w);
+    };
+    let mut particles = Vec::new();
     for _ in 0..samples {
         let (mut p, q) = draw(&mut rng, center);
         let Some(mut e) = energy(p) else { continue };
-        // Correct the initial proposal to uniform registered volume, then
-        // bridge to beta=1 with symmetric rigid-body Metropolis transitions.
+        geometric += 1. / q;
+        hits += 1;
+        if resample {
+            particles.push((p, e, 1. / q));
+            continue;
+        }
         let mut log_w = 0.;
         for step in 1..=anneal {
             let beta = step as f64 / (anneal + 1) as f64;
             log_w -= e / (anneal + 1) as f64;
-            let size = [0.06, 0.25, 0.8][rng.random_range(0..3)];
-            let angle: f64 = size * 0.08;
-            let [x, y, z] = scale(axis(&mut rng), (angle / 2.).sin());
-            let next = Pose {
-                position: add(p.position, scale(axis(&mut rng), size)),
-                orientation: quat_mul(p.orientation, [(angle / 2.).cos(), x, y, z]),
-            };
-            if norm(sub(next.position, center.position)) <= 4.
-                && quat_abs_dot(next.orientation, center.orientation) >= 12.5_f64.to_radians().cos()
-                && let Some(en) = energy(next)
-                && accept_log_ratio(beta * (e - en), &mut rng)
-            {
-                p = next;
-                e = en;
-            }
+            transition(&mut rng, &mut p, &mut e, beta);
         }
-        let w = (log_w - e / (anneal + 1) as f64).exp() / q;
-        sum += w;
-        squares += w * w;
-        peak = peak.max(w);
-        geometric += 1. / q;
-        hits += 1;
+        record(p, (log_w - e / (anneal + 1) as f64).exp() / q);
+    }
+    if resample {
+        ensure!(!particles.is_empty() && anneal > 0);
+        // Systematic resampling preserves total unnormalized mass, including
+        // the initial 1/q correction. Invalid draws still count in samples.
+        for step in 1..=anneal {
+            let mut mass = 0.;
+            for (_, e, w) in &mut particles {
+                mass += *w * (-*e / anneal as f64).exp();
+                *w = mass;
+            }
+            ensure!(mass.is_finite() && mass > 0.);
+            let unit = mass / particles.len() as f64;
+            let u = rng.random::<f64>();
+            let mut i = 0;
+            let mut next = Vec::with_capacity(particles.len());
+            for k in 0..particles.len() {
+                while i + 1 < particles.len() && particles[i].2 <= (k as f64 + u) * unit {
+                    i += 1;
+                }
+                let (mut p, mut e, _) = particles[i];
+                transition(&mut rng, &mut p, &mut e, step as f64 / anneal as f64);
+                next.push((p, e, unit));
+            }
+            particles = next;
+        }
+        for (p, _, w) in particles {
+            record(p, w);
+        }
     }
     ensure!(sum.is_finite() && sum > 0.);
-    println!(
-        "{}",
-        serde_json::json!({"site":b,"degree":neighbors.len(),"native":native.dc_chem,
+    let mut result = serde_json::json!({"site":b,"degree":neighbors.len(),"native":native.dc_chem,
         "seed":seed,"samples":samples,"anneal":anneal,"hits":hits,"K":sum/samples as f64,
-        "volume":geometric/samples as f64,"ess":sum*sum/squares,"max_share":peak/sum})
-    );
+        "volume":geometric/samples as f64,"ess":sum*sum/squares,"max_share":peak/sum});
+    if let Some(field) = phase_field_seed {
+        result["phase_field_seed"] = field.into();
+        result["phases"] = phases.iter().map(|(width, _, total, sq, max)| {
+            serde_json::json!({"width":width, "K":total / samples as f64,
+                "ess":total * total / sq, "max_share":max / total})
+        }).collect();
+    }
+    if resample {
+        result["resampled"] = true.into();
+        // Final particle weights do not capture common ancestry.
+        for row in result["phases"].as_array_mut().into_iter().flatten() {
+            row.as_object_mut().unwrap().remove("ess");
+            row.as_object_mut().unwrap().remove("max_share");
+        }
+        result.as_object_mut().unwrap().remove("ess");
+        result.as_object_mut().unwrap().remove("max_share");
+    }
+    println!("{result}");
     Ok(())
 }
